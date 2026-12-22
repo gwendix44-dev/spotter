@@ -223,6 +223,22 @@ def snapshot():
     return seen, ok
 
 
+def worldwide():
+    """Avions militaires et LADD (dont la plupart des jets d'État) en vol partout dans le monde."""
+    out = {}
+    headers = {"x-api-key": KEY} if KEY else {}
+    for kind in ("mil", "ladd"):
+        try:
+            for a in get(f"https://api.adsb.lol/v2/{kind}", headers).get("ac", []):
+                alt = a.get("alt_geom") if isinstance(a.get("alt_geom"), (int, float)) else a.get("alt_baro")
+                if a.get("hex") and isinstance(a.get("alt_baro"), (int, float)) and a.get("seen_pos", 999) < 120:
+                    out[a["hex"].lower()] = [None, alt, (a.get("flight") or "").strip()]
+        except Exception as e:
+            print("liste", kind, "indisponible :", type(e).__name__, file=sys.stderr)
+        time.sleep(1)
+    return out
+
+
 def normal(a):
     baro, geom = a.get("alt_baro"), a.get("alt_geom")
     ground = baro == "ground"
@@ -513,11 +529,13 @@ def main():
         state = {"v": 2}
     world = World()
     seen, covered = snapshot()
+    far = worldwide()
     Tracker(world, state, now).run(seen, covered)
     os.makedirs(OUT, exist_ok=True)
     with open(os.path.join(OUT, "state.json"), "w") as f:
         json.dump(state, f, separators=(",", ":"))
     n = export(world, state, now, covered)
+    live({h: [now, v[1], v[2]] for h, v in far.items()}, merge=True)
     print(f"{len(covered)}/{len(ZONES)} zones, {len(seen)} avions, {len(state['ev'])} mouvements sur 24 h, {n} aéroports")
 
 

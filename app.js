@@ -298,7 +298,7 @@ function renderPlanes() {
   if (!shown.length) items.push(planes.length
     ? empty(cat === 'air' ? 'Aucun avion en vol' : 'Aucun avion dans cette catégorie', cat === 'air' ? 'Aucun de tes avions n’a été vu en vol au dernier relevé.' : 'Change de filtre pour voir les autres.')
     : empty('Aucun avion', 'Ajoute une immatriculation pour suivre ses vols et le voir sur le radar.', el('button', { className: 'primary', textContent: 'Ajouter un avion', onclick: addSheet })));
-  if (planes.length) items.push(el('li', { className: 'export' }, el('button', { className: 'secondary', textContent: 'Copier ma liste pour les alertes', onclick: copyList })));
+  if (planes.length) items.push(el('li', { className: 'export' }, el('button', { className: 'secondary', textContent: 'Envoyer ma liste au robot', onclick: copyList })));
   $('list').replaceChildren(...items);
 }
 // Met à jour qui est en vol, puis redessine seulement si quelque chose a changé.
@@ -307,17 +307,18 @@ async function checkFlying() {
   await Promise.all(planes.map(async p => { const v = await liveOf(p); if (v) flying.set(p.reg, v); else flying.delete(p.reg); }));
   if (JSON.stringify([...flying]) !== before && !sorting && !$('planes').hidden) renderPlanes();
 }
-// Une ligne par avion, au format du fichier liste.txt lu par le robot d'alertes.
+// Envoie la liste au robot : ouvre GitHub sur un nouveau fichier déjà rempli dans le dépôt privé « alertes » ;
+// il ne reste qu'à valider (« Commit changes »). Le robot lit toujours le fichier le plus récent.
+const REPO = 'gwendix44-dev/alertes';
 async function copyList() {
-  const text = planes.map(p => p.hex ? p.reg + ' ' + p.hex.toUpperCase() : p.reg).join('\n');
-  try {
-    await navigator.clipboard.writeText(text);
-    toast('Liste copiée : colle-la dans liste.txt sur GitHub');
-  } catch (e) {
-    const area = el('textarea', { className: 'field', value: text, rows: 8, readOnly: true, 'aria-label': 'Ma liste' });
-    open('Ma liste', area, el('p', { className: 'help', textContent: 'Sélectionne tout, copie, puis colle dans liste.txt.' }));
-    area.select();
-  }
+  await Promise.all(planes.map(hexOf));
+  store.set(KEY, planes);
+  const text = planes.map(p => p.hex ? p.reg + ' ' + p.hex.toUpperCase() : p.reg).join('\n') + '\n';
+  const name = 'listes/' + new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + '.txt';
+  const url = 'https://github.com/' + REPO + '/new/main?filename=' + encodeURIComponent(name) + '&value=' + encodeURIComponent(text);
+  open('Envoyer ma liste au robot',
+    el('p', { className: 'prose', textContent: 'GitHub va s’ouvrir avec ta liste déjà remplie (' + planes.length + ' avions). Appuie sur « Commit changes » deux fois, et c’est tout : le robot l’utilise au relevé suivant pour le statut « En vol » partout dans le monde et pour les alertes.' }),
+    el('a', { className: 'primary wide', href: url, target: '_blank', rel: 'noopener', textContent: 'Ouvrir GitHub', onclick: () => close() }));
 }
 
 /* ---------- Radar ---------- */

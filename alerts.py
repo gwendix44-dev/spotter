@@ -21,6 +21,17 @@ def read(name):
         raise
     return base64.b64decode(f["content"]).decode("utf-8-sig"), f["sha"]
 
+def latest_list():
+    """La liste la plus récente : dernier fichier du dossier listes/ (envoyé depuis l'appli), sinon liste.txt."""
+    try:
+        files = sorted(f["name"] for f in gh("GET", "/contents/listes") if f["name"].endswith(".txt"))
+        if files:
+            return read("listes/" + files[-1])[0]
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+    return read("liste.txt")[0]
+
 def parse(text):
     """Une ligne par avion : « F-RARF » ou « F-RARF 3B76AE ». # pour un commentaire."""
     out = {}
@@ -137,7 +148,7 @@ def main():
         gh("POST", "/issues", {"title": "✈️ Test Spotter : les alertes fonctionnent", "body": "Ceci est un essai."})
         print("Alerte d'essai créée."); return
     now = int(time.time())
-    text, _ = read("liste.txt")
+    text = latest_list()
     planes = parse(text)
     if not planes:
         print("Liste vide."); return

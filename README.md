@@ -24,7 +24,7 @@ Site statique, sans serveur. Chaque nuit, `archive.py` lit l'archive quotidienne
 Un robot vérifie environ toutes les 10 minutes les avions de `liste.txt` (dépôt privé `alertes`) et ouvre une issue quand l'un d'eux est en vol ou approche un aéroport suivi. GitHub envoie l'e-mail.
 
 1. Créer le dépôt **privé** `alertes`, avec un README.
-2. Y créer `liste.txt` : une immatriculation par ligne (bouton « Copier ma liste » dans l'appli).
+2. Dans l'appli, « Envoyer ma liste au robot » ouvre GitHub avec un fichier `listes/AAAAMMJJTHHMM.txt` déjà rempli : il suffit de valider. Le robot lit toujours le plus récent (à défaut, `liste.txt`).
 3. Créer un jeton « fine-grained » limité au dépôt `alertes`, avec Contents et Issues en lecture et écriture.
 4. Dans le dépôt de l'appli : Settings > Secrets and variables > Actions, secret `ALERTES_TOKEN`.
 5. Dans les réglages de notifications GitHub : recevoir par e-mail ses propres activités.
