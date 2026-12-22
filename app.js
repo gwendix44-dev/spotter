@@ -211,7 +211,16 @@ function planeSheet(p) {
   const fact = (k, v) => v ? el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v })) : null;
   const facts = el('dl', { className: 'facts' }, fact('Catégorie', CATEGORIES[p.cat] || 'Non classé'));
   const box = el('div', {}, el('p', { className: 'help', textContent: 'Recherche des vols…' }));
+  // Radar Planespotters intégré à la fiche, centré sur l'avion et qui le suit s'il vole.
+  const mini = el('div', { className: 'mini' }, el('p', { className: 'help', textContent: 'Recherche du code transpondeur…' }));
+  hexOf(p).then(h => {
+    if (!h) { mini.replaceChildren(el('p', { className: 'help', textContent: 'Radar indisponible : code transpondeur introuvable.' })); return; }
+    mini.replaceChildren(el('iframe', { title: 'Radar Planespotters, ' + p.reg, loading: 'lazy', sandbox: 'allow-scripts allow-same-origin allow-popups',
+      src: 'https://radar.planespotters.net/?icao=' + h + '&icaoFilter=' + h + '&zoom=6' }));
+  });
   open(p.reg, shot(p.reg), facts,
+    el('h3', { className: 'section', textContent: 'Sur le radar Planespotters' }), mini,
+    el('p', { className: 'help', textContent: 'L’avion n’apparaît que s’il émet en ce moment : la carte l’affiche alors avec sa fiche Planespotters et sa trajectoire.' }),
     el('button', { className: 'secondary wide', textContent: 'Changer la catégorie', onclick: () => pickCategory(p, () => planeSheet(p)) }),
     el('h3', { className: 'section', textContent: 'Vols d’hier et d’aujourd’hui' }), box,
     el('p', { className: 'help', textContent: 'Ses prochains vols prévus sont consultables sur sa page FlightRadar24.' }),
@@ -377,7 +386,7 @@ async function locate(reg, hex) {
   const h = await hexOf(p);
   if (n !== pass) return;
   if (!h) { note('Code transpondeur introuvable pour ' + reg + '.'); return; }
-  show('mine', '&icaoFilter=' + h);
+  show('mine', '&icao=' + h + '&icaoFilter=' + h);
   note(reg + ' : visible seulement s’il émet et se trouve en zone couverte. Dézoome si besoin.');
 }
 async function mine() {

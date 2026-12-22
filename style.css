@@ -212,3 +212,6 @@ textarea.field{padding:10px 14px}
 .chip.air[aria-pressed="true"]{background:var(--air)}
 .chip.air:not([aria-pressed="true"]){color:var(--air);box-shadow:inset 0 0 0 1.500px var(--air)}
 .facts .flying dd{color:var(--air)}
+
+.mini{height:380px;margin:6px -16px 0;background:var(--apron);display:grid;place-items:center}
+.mini iframe{width:100%;height:100%;border:0}
