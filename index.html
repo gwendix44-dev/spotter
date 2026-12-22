@@ -30,10 +30,13 @@
   <div class="seg" role="group" aria-label="Mouvement">
     <button data-status="a" aria-pressed="false">Arrivées <i></i></button>
     <button data-status="d" aria-pressed="true">Départs <i></i></button>
-    <button data-status="g" aria-pressed="false">Au sol <i></i></button>
+    <button data-status="g" id="tabg" aria-pressed="false">Au sol <i></i></button>
   </div>
   <div class="tools">
+    <div class="row">
+    <div class="days" role="group" aria-label="Journée"><button data-day="today" aria-pressed="true">Aujourd’hui</button><button data-day="j1" aria-pressed="false">Hier</button></div>
     <label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.500"/><path d="M20 20l-4.300-4.300"/></svg><input id="q" type="search" placeholder="Immat, vol, modèle, ville" aria-label="Rechercher dans la liste" autocomplete="off"></label>
+    </div>
     <div class="chips" id="chips"></div>
   </div>
   <ul id="flights" class="scroll" aria-live="polite"></ul>

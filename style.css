@@ -46,6 +46,11 @@ main{order:0;flex:1;min-height:0;display:flex;flex-direction:column;width:100%}
 .seg i{font-style:normal;font-weight:500;color:var(--mute);margin-left:2px;font-variant-numeric:tabular-nums}
 
 .tools{flex:none;padding:10px 12px 4px;display:flex;flex-direction:column;gap:8px}
+.tools .row{display:flex;gap:8px;align-items:center}
+.tools .row .search{flex:1;min-width:0}
+.days{display:flex;flex:none;height:42px;padding:3px;border-radius:21px;background:var(--paper);box-shadow:inset 0 0 0 1px var(--line)}
+.days button{padding:0 12px;border-radius:18px;font-weight:600;font-size:14px;color:var(--mute)}
+.days button[aria-pressed="true"]{background:var(--ink);color:#fff}
 .search{display:flex;align-items:center;gap:8px;height:42px;padding:0 12px;border-radius:21px;background:var(--paper);box-shadow:inset 0 0 0 1px var(--line);color:var(--mute)}
 .search svg{width:18px;height:18px}
 .search input{flex:1;min-width:0;border:0;background:none;outline:0;color:var(--ink);height:100%}

@@ -1,7 +1,6 @@
-name: Alertes
+name: Alertes (essai manuel)
+# Les alertes tournent dans « Relevé et mise en ligne » ; ce fichier sert à envoyer une alerte d'essai.
 on:
-  schedule:
-    - cron: "5-55/10 * * * *"
   workflow_dispatch:
     inputs:
       test:

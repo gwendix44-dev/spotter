@@ -25,7 +25,7 @@ if (!Array.isArray(planes)) planes = demo ? demo.saved : [];
 let pins = store.get('spotter.pins', ['LFRS', 'LFPB', 'LFPG']);
 let code = store.get('spotter.apt', 'LFRS');
 if (typeof code !== 'string' || !/^[A-Z]{4}$/.test(code)) code = 'LFRS';
-let index = null, cur = null, seen = null, status = 'd', query = '', list = 'fav', mode = 'mil', pass = 0;
+let index = null, index1 = null, day = 'today', cur = null, seen = null, status = 'd', query = '', list = 'fav', mode = 'mil', pass = 0;
 let filters = { al: '', ty: '', place: '', cat: '', mine: false };
 const files = new Map();
 const photos = new Map(); // en mémoire seulement : les photos ne sont pas stockées
@@ -69,26 +69,28 @@ async function getJSON(path) {
 
 /* ---------- Aéroports ---------- */
 function apt(c) {
-  const row = index?.airports.find(a => a[0] === c);
+  const row = index?.airports.find(a => a[0] === c) || index1?.airports.find(a => a[0] === c);
   return row ? { code: row[0], iata: row[1], name: row[2], city: row[3], iso: row[4], typ: row[5], n: row[6] + row[7] + row[8] }
     : { code: c, iata: '', name: '', city: '', iso: '', typ: '', n: 0 };
 }
-const label = a => a.city || a.name || a.code;
-const airline = r => r.al || (r.f & 16 ? 'Vol privé' : r.f & 1 ? 'Militaire' : 'Non identifiée');
+const label = a => a.name || a.city || a.code;
+const airline = r => r.al || r.op || (r.f & 16 ? 'Vol privé' : r.f & 1 ? 'Militaire' : 'Non identifiée');
 const place = r => r.o ? (r.on || r.o) + ' (' + r.o + ')' : '';
 
 async function loadIndex() {
   try {
-    index = await getJSON('data/index.json');
+    [index, index1] = await Promise.all([getJSON('data/index.json'), getJSON('data/j1/index.json').catch(() => null)]);
   } catch (e) { $('when').textContent = 'Connexion impossible, nouvel essai dans une minute'; }
 }
+const dayLabel = d => new Date(d + 'T12:00:00Z').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
 async function loadAirport(force) {
-  const c = code, hit = files.get(c);
-  if (hit && !force && Date.now() - hit.at < 60000) { cur = hit.data; renderAirport(); return; }
+  const c = code, d = day, key = d + c, hit = files.get(key);
+  if (hit && !force && Date.now() - hit.at < (d === 'j1' ? 600000 : 60000)) { cur = hit.data; renderAirport(); return; }
   try {
-    const data = (await getJSON('data/a/' + c + '.json')) || { code: c, updated: index?.updated, f: [] };
-    files.set(c, { at: Date.now(), data });
-    if (c === code) { cur = data; renderAirport(); }
+    const path = d === 'j1' ? 'data/j1/a/' : 'data/a/';
+    const data = (await getJSON(path + c + '.json')) || { code: c, updated: index?.updated, day: index1?.day, f: [] };
+    files.set(key, { at: Date.now(), data });
+    if (c === code && d === day) { cur = data; renderAirport(); }
   } catch (e) {
     if (!cur) $('flights').replaceChildren(empty('Données indisponibles', 'Vérifie la connexion. L’appli réessaie toute seule.'));
   }
@@ -123,8 +125,13 @@ function renderAirport() {
   $('code').textContent = code;
   $('aptname').textContent = a.name || code;
   $('pin').setAttribute('aria-pressed', pins.includes(code));
-  const missed = index?.missed?.length ? ' · relevé partiel' : '';
-  $('when').textContent = !cur ? 'Chargement' : (demo ? 'Données d’exemple, ' : 'Relevé ') + ago(cur.updated || index?.updated || 0) + missed;
+  const missed = index?.missed?.length ? ', relevé partiel' : '';
+  all('[data-day]').forEach(b => b.setAttribute('aria-pressed', b.dataset.day === day));
+  $('tabg').hidden = day === 'j1';
+  if (day === 'j1' && status === 'g') status = 'd';
+  $('when').textContent = !cur ? 'Chargement' : day === 'j1'
+    ? (index1 ? 'Hier, journée complète' : 'Journée d’hier pas encore calculée')
+    : (demo ? 'Données d’exemple, ' : 'Relevé ') + ago(cur.updated || index?.updated || 0) + missed;
   const rows = cur?.f || [];
   all('[data-status]').forEach(b => {
     b.setAttribute('aria-pressed', b.dataset.status === status);
@@ -143,14 +150,17 @@ function renderAirport() {
   }
   if (!shown.length) out.push(now.length
     ? empty('Aucun avion avec ces filtres', 'Retire un filtre ou change la recherche.', el('button', { className: 'primary', textContent: 'Tout afficher', onclick: () => { filters = { al: '', ty: '', place: '', cat: '', mine: false }; query = ''; $('q').value = ''; renderAirport(); } }))
-    : empty(status === 'g' ? 'Aucun avion vu au sol' : 'Aucun mouvement relevé', 'Rien sur les dernières 24 h. Les petits terrains et les avions sans transpondeur actif échappent souvent aux récepteurs.'));
+    : day === 'j1' && !index1 ? empty('Journée d’hier pas encore prête', 'Elle est calculée chaque nuit à partir de l’archive adsb.lol, publiée vers 4 h 30.')
+    : empty(status === 'g' ? 'Aucun avion vu au sol' : 'Aucun mouvement relevé', day === 'j1' ? 'Aucun avion capté sur cet aéroport hier.' : 'Rien sur les dernières 24 h. Les petits terrains et les avions sans transpondeur actif échappent souvent aux récepteurs.'));
   out.push(more(a));
   $('flights').replaceChildren(...out);
 }
 
 function more(a) {
   return el('li', { className: 'more' },
-    el('p', { textContent: 'Cette liste montre les mouvements captés par les récepteurs ADS-B. Les vols à venir et ceux hors couverture n’y sont pas.' }),
+    el('p', { textContent: day === 'j1'
+      ? 'Journée reconstituée à partir de toutes les traces de l’archive adsb.lol, privés et militaires compris. Seuls manquent les avions qui n’émettaient pas ou hors couverture.'
+      : 'Aujourd’hui : mouvements captés environ toutes les 10 minutes, donc incomplets. La journée complète est disponible le lendemain dans « Hier ». Les vols à venir n’y sont pas.' }),
     el('div', { className: 'two' }, ...programme(a)));
 }
 function programme(a) {
@@ -220,8 +230,12 @@ function strip(r) {
 function airportSheet() {
   if (!index) { toast('La liste des aéroports n’est pas encore chargée'); return; }
   let byCountry = false;
-  const known = new Set(index.airports.map(a => a[0]));
-  const rows = [...index.airports.map(r => apt(r[0])), ...pins.filter(p => !known.has(p)).map(p => apt(p))];
+  const src = day === 'j1' && index1 ? index1 : index;
+  const other = src === index ? index1 : index;
+  const known = new Set(src.airports.map(a => a[0]));
+  const toRow = r => ({ code: r[0], iata: r[1], name: r[2], city: r[3], iso: r[4], typ: r[5], n: src === index1 && !known.has(r[0]) ? 0 : r[6] + r[7] + r[8] });
+  const rows = [...src.airports.map(toRow), ...(other?.airports || []).filter(r => !known.has(r[0])).map(r => ({ ...toRow(r), n: 0 })),
+    ...pins.filter(p => !known.has(p) && !other?.airports.some(r => r[0] === p)).map(p => apt(p))];
   const search = el('input', { type: 'search', placeholder: 'Ville, nom, code OACI ou IATA', 'aria-label': 'Chercher un aéroport', autocomplete: 'off' });
   const sort = el('button', { className: 'link' });
   const box = el('div');
@@ -248,7 +262,7 @@ function airportSheet() {
         out.push(line(a));
       }
     } else {
-      if (!q) out.push(el('p', { className: 'group', textContent: 'Les plus actifs sur 24 h' }));
+      if (!q) out.push(el('p', { className: 'group', textContent: day === 'j1' ? 'Les plus actifs hier' : 'Les plus actifs sur 24 h' }));
       out.push(...found.slice(0, 120).map(line));
     }
     if (q && !found.length) out.push(el('p', { className: 'help', textContent: 'Aucun aéroport de la zone suivie ne correspond, ou aucun mouvement n’y a été relevé depuis 24 h.' }));
@@ -352,7 +366,8 @@ function planeSheet(r) {
   const p = planes.find(x => x.reg === id || (r.h && x.hex === r.h));
   const fact = (k, v) => v ? el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v })) : null;
   const a = r.ap ? apt(r.ap) : apt(code);
-  const move = r.k ? (r.k === 'g' ? 'Vu au sol à ' + label(a) + ', ' + hm(r.t) : WORD[r.k] + ' ' + (r.k === 'a' ? 'à ' : 'de ') + label(a) + ', vers ' + hm(r.t)) : '';
+  const when = (day === 'j1' && r.k && !r.ap ? 'hier ' : '') + 'à ' + hm(r.t);
+  const move = r.k ? (r.k === 'g' ? 'Vu au sol à ' + label(a) + ', ' + when : WORD[r.k] + ' ' + (r.k === 'a' ? 'à ' : 'de ') + label(a) + ', ' + when) : '';
   const hex = r.h || p?.hex;
   const actions = p
     ? [el('button', { className: 'link', textContent: p.list === 'fav' ? 'Passer en surveillé' : 'Passer en favori', onclick: () => { put(p.reg, p.list === 'fav' ? 'watch' : 'fav'); planeSheet(r); } }),
@@ -468,6 +483,7 @@ all('nav button').forEach(b => b.onclick = () => view(b.dataset.view));
 all('[data-mode]').forEach(b => b.onclick = () => b.dataset.mode === 'mine' ? mine() : radar(b.dataset.mode));
 all('[data-status]').forEach(b => b.onclick = () => { status = b.dataset.status; filters.place = ''; $('flights').scrollTop = 0; renderAirport(); });
 all('[data-list]').forEach(b => b.onclick = () => { list = b.dataset.list; renderPlanes(); });
+all('[data-day]').forEach(b => b.onclick = () => { if (day === b.dataset.day) return; day = b.dataset.day; cur = null; filters = { al: '', ty: '', place: '', cat: '', mine: false }; $('flights').scrollTop = 0; renderAirport(); loadAirport(); });
 all('[data-open="add"]').forEach(b => b.onclick = addSheet);
 $('apt').onclick = airportSheet;
 $('info').onclick = infoSheet;
@@ -483,6 +499,6 @@ $('q').oninput = () => { clearTimeout(typing); typing = setTimeout(() => { query
 renderAirport();
 renderPlanes();
 (async () => { await loadIndex(); await loadAirport(); })();
-setInterval(async () => { if (!document.hidden) { await loadIndex(); await loadAirport(true); } }, 60000);
+setInterval(async () => { if (!document.hidden) { await loadIndex(); await loadAirport(day === 'today'); } }, 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) loadAirport(); });
 if ('serviceWorker' in navigator && !demo) navigator.serviceWorker.register('sw.js').catch(() => {});

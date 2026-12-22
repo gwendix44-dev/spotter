@@ -1,4 +1,6 @@
 name: Relevé et mise en ligne
+# Le relevé se relance lui-même à la fin de chaque passage (environ toutes les 10 minutes),
+# en plus de la planification de GitHub, qui peut tarder ou sauter des passages.
 on:
   push:
     branches: [main]
@@ -9,35 +11,71 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  actions: write
 concurrency:
   group: pages
   cancel-in-progress: false
 jobs:
   site:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
+      - run: echo "T0=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - id: day
-        run: echo "d=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "d=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+          echo "y=$(date -u -d yesterday +%Y%m%d)" >> "$GITHUB_OUTPUT"
       # Aéroports, pistes, trajets et compagnies : téléchargés une fois par jour au plus.
       - uses: actions/cache@v4
         with:
           path: cache
           key: ref-${{ steps.day.outputs.d }}
           restore-keys: ref-
+      # Veille complète déjà calculée (une fois par jour, depuis l'archive adsb.lol).
+      - uses: actions/cache/restore@v4
+        with:
+          path: data/j1
+          key: j1-${{ steps.day.outputs.y }}
+          restore-keys: j1-
       - uses: actions/configure-pages@v5
         id: pages
       - run: python3 collect.py
         env:
           PAGES_URL: ${{ steps.pages.outputs.base_url }}
           ADSB_LOL_KEY: ${{ secrets.ADSB_LOL_KEY }}
+      - name: Alertes
+        continue-on-error: true
+        run: python3 alerts.py
+        env:
+          TZ: Europe/Paris
+          ALERT_TOKEN: ${{ secrets.ALERTES_TOKEN }}
+          ALERT_REPO: ${{ github.repository_owner }}/alertes
+          PAGES_URL: ${{ steps.pages.outputs.base_url }}
+      - name: Veille complète
+        id: j1
+        continue-on-error: true
+        timeout-minutes: 25
+        run: python3 archive.py
+      - if: steps.j1.outputs.built == 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: data/j1
+          key: j1-${{ steps.day.outputs.y }}
       - run: mkdir _site && cp -r index.html style.css app.js demo.js sw.js manifest.webmanifest icon-*.png fonts data _site/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
       - uses: actions/deploy-pages@v4
         id: deploy
+      - name: Relance
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          left=$(( 540 - ($(date +%s) - T0) ))
+          if [ "$left" -gt 0 ]; then sleep "$left"; fi
+          gh api -X POST "repos/${{ github.repository }}/actions/workflows/site.yml/dispatches" -f ref=main

@@ -171,6 +171,16 @@ class World:
                 best = (score, a["code"])
         return best[1] if best else None
 
+    def short(self, code):
+        """Nom court et parlant d'un aéroport : « Milan Malpensa » plutôt que la commune « Ferno »."""
+        n = self.names.get(code)
+        if not n:
+            return ""
+        clean = lambda s: re.sub(r"\s+", " ", re.sub(r"\b(International|Airport|Airfield|Aerodrome|Air Base|Regional)\b", "", s)).strip(" -/")
+        inner = re.search(r"\((.*?)\)", n[0])
+        name = clean(inner.group(1)) if inner else clean(re.sub(r"\(.*?\)", "", n[0]))
+        return name if 0 < len(name) <= 24 else city(n[1]) or name
+
     def airline(self, call):
         m = re.fullmatch(r"([A-Z]{3})\d[A-Z0-9]*", call or "")
         return self.airlines.get(m.group(1), "") if m else ""
@@ -367,7 +377,7 @@ def export(world, state, now, covered):
                "al": world.airline(e["c"]), "f": e["f"] | (16 if kind != "g" and private(e) else 0)}
         if o:
             name = world.names.get(o)
-            out.update(o=o, on=city(name[1]) or name[0] if name else "")
+            out.update(o=o, on=world.short(o))
         for k in ("e", "n"):
             if e.get(k):
                 out[k] = 1
@@ -386,7 +396,7 @@ def export(world, state, now, covered):
             json.dump({"code": code, "updated": now, "f": rows}, f, ensure_ascii=False, separators=(",", ":"))
         name = world.names.get(code, ("", "", "", ""))
         count = lambda k: sum(1 for r in rows if r["k"] == k)
-        index.append([code, name[2], name[0], city(name[1]), name[3], world.airports.get(code, {}).get("typ", ""),
+        index.append([code, name[2], world.short(code) or name[0], city(name[1]), name[3], world.airports.get(code, {}).get("typ", ""),
                       count("a"), count("d"), count("g")])
         for r in rows:
             if r["r"] and (r["r"] not in seen or seen[r["r"]][2] < r["t"]):

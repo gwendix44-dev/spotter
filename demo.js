@@ -53,6 +53,10 @@ window.DEMO = location.search.includes('demo') && (() => {
     file(path) {
       if (path === 'data/index.json') return index;
       if (path === 'data/seen.json') return seen;
+      const y = new Date((now - 86400) * 1000).toISOString().slice(0, 10);
+      if (path === 'data/j1/index.json') return { day: y, airports: index.airports.map(a => [...a.slice(0, 6), a[6] * 9, a[7] * 9, 0]) };
+      const c1 = path.match(/data\/j1\/a\/(\w+)\.json/)?.[1];
+      if (c1) return files[c1] ? { code: c1, day: y, f: [].concat(...[0, 1, 2, 3, 4, 5, 6, 7, 8].map(i => files[c1].filter(r => r.k !== 'g').map(r => ({ ...r, t: r.t - 86400 + i * 5400 - 60000, e: undefined, n: undefined })))).filter(r => r.t > now - 2 * 86400 && r.t < now - 3600) } : null;
       const c = path.match(/data\/a\/(\w+)\.json/)?.[1];
       return files[c] ? { code: c, updated: m(3), f: files[c] } : null;
     },

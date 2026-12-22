@@ -65,12 +65,7 @@ def decide(reg, ac, mem, followed, now):
 
 def place(world, code):
     """Nom court d'un aéroport et son code, par exemple « Paris-Le Bourget (LFPB) »."""
-    n = world.names.get(code) if world else None
-    if not n:
-        return code
-    town = collect.city(n[1])
-    short = re.sub(r"\s+", " ", re.sub(r"\b(International|Airport|Airfield|Aerodrome|Air Base)\b|\(.*?\)", "", n[0])).strip(" -")
-    return (short if town and town.lower() in short.lower() else town or short) + f" ({code})"
+    return ((world.short(code) if world else "") or code) + f" ({code})"
 
 def message(reg, ac, kind, near, world, seen, now):
     """Titre et texte de l'alerte : immat, appareil, compagnie, liaison ou aéroport de décollage, heure."""
