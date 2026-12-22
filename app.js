@@ -6,7 +6,7 @@ const BASE = 'https://radar.planespotters.net/?lat=48.8&lon=2.4&zoom=5.5';
 const PATH = {
   plane: 'M21 16v-2l-8-5V3.500a1.500 1.500 0 00-3 0V9l-8 5v2l8-2.500V19l-2 1.500V22l3.500-1 3.500 1v-1.500L13 19v-5.500z',
   star: 'M12 3.500l2.600 5.300 5.900.900-4.200 4.100 1 5.800-5.300-2.800-5.300 2.800 1-5.800-4.200-4.100 5.900-.900z',
-  down: 'M6 9.500l6 6 6-6', right: 'M9 6l6 6-6 6',
+  down: 'M6 9.500l6 6 6-6', right: 'M9 6l6 6-6 6', up: 'M12 19V5M6 11l6-6 6 6', downarrow: 'M12 5v14M6 13l6 6 6-6',
 };
 const WORD = { a: 'Arrivée', d: 'Départ', g: 'Au sol' };
 const CATS = { mil: ['Militaires', r => r.f & 1], ladd: ['LADD', r => r.f & 8], priv: ['Vols privés', r => r.f & 16], new: ['Nouveaux ici', r => r.n] };
@@ -22,7 +22,7 @@ const store = {
 
 let planes = store.get(KEY, null);
 if (!Array.isArray(planes)) planes = demo ? demo.saved : [];
-let list = 'fav', cat = '', mode = 'mil', pass = 0;
+let list = 'fav', cat = '', sorting = false, mode = 'mil', pass = 0;
 const CATEGORIES = { gov: 'Govjet', mil: 'Militaire', biz: 'Bizjet', civ: 'Civil', cargo: 'Cargo', other: 'Autre' };
 const shardCache = new Map(); // vols récents, par début de code transpondeur
 const photos = new Map(); // en mémoire seulement : les photos ne sont pas stockées
@@ -245,6 +245,25 @@ function renderPlanes() {
     ...(unclassified ? [chip('none', 'Non classés', unclassified)] : [])] : []));
   $('cats').hidden = !used.length;
   const shown = inList.filter(p => !cat || (cat === 'none' ? !CATEGORIES[p.cat] : p.cat === cat));
+  $('sort').setAttribute('aria-pressed', sorting);
+  $('sort').hidden = inList.length < 2;
+  if (sorting) {
+    // Mode ordre : lignes compactes avec flèches ; l'ordre choisi vaut partout (liste, filtres, radar).
+    const step = (p, dir) => {
+      const i = shown.indexOf(p), other = shown[i + dir];
+      if (!other) return;
+      const a = planes.indexOf(p), b = planes.indexOf(other);
+      [planes[a], planes[b]] = [planes[b], planes[a]];
+      store.set(KEY, planes); renderPlanes();
+      $('list').querySelector('[data-reg="' + p.reg + '"] button[data-dir="' + dir + '"]:not(:disabled)')?.focus();
+    };
+    $('list').replaceChildren(...shown.map((p, i) => el('li', { className: 'order', 'data-reg': p.reg },
+      el('span', { className: 'reg', textContent: p.reg }), el('span', { className: 'sub', textContent: CATEGORIES[p.cat] || '' }),
+      el('button', { className: 'icon', 'data-dir': -1, disabled: i === 0, 'aria-label': 'Monter ' + p.reg, onclick: () => step(p, -1) }, icon('up')),
+      el('button', { className: 'icon', 'data-dir': 1, disabled: i === shown.length - 1, 'aria-label': 'Descendre ' + p.reg, onclick: () => step(p, 1) }, icon('downarrow')))),
+      el('li', { className: 'export' }, el('button', { className: 'primary', textContent: 'Terminé', onclick: () => { sorting = false; renderPlanes(); } })));
+    return;
+  }
   const items = shown.map(p => {
     const sub = el('span', { className: 'sub', textContent: 'Recherche du dernier vol…' });
     movesOf(p).then(m => { sub.textContent = lastLine(m); store.set(KEY, planes); });
@@ -252,7 +271,7 @@ function renderPlanes() {
       el('button', { className: 'open', onclick: () => planeSheet(p) },
         el('span', {}, el('span', { className: 'reg', textContent: p.reg }), sub), icon('right')),
       el('div', { className: 'quick' },
-        el('button', { className: 'chip', onclick: () => pickCategory(p) }, CATEGORIES[p.cat] || 'Classer', icon('down')),
+        el('button', { className: 'chip', onclick: () => pickCategory(p) }, CATEGORIES[p.cat] || 'Choisir une catégorie', icon('down')),
         el('button', { className: 'chip', textContent: p.list === 'fav' ? 'Passer en surveillé' : 'Passer en favori', onclick: () => move(p) })));
   });
   if (!shown.length) items.push(empty(list === 'fav' ? 'Aucun favori' : 'Aucun avion surveillé', 'Ajoute une immatriculation pour suivre ses vols et le voir sur le radar.',
@@ -327,6 +346,7 @@ all('nav button').forEach(b => b.onclick = () => view(b.dataset.view));
 all('[data-mode]').forEach(b => b.onclick = () => b.dataset.mode === 'mine' ? mine() : radar(b.dataset.mode));
 all('[data-list]').forEach(b => b.onclick = () => { list = b.dataset.list; cat = ''; renderPlanes(); });
 all('[data-open="add"]').forEach(b => b.onclick = addSheet);
+$('sort').onclick = () => { sorting = !sorting; renderPlanes(); };
 
 renderPlanes();
 setInterval(() => { if (!document.hidden && !$('planes').hidden) { shardCache.clear(); renderPlanes(); } }, 10 * 60000);
