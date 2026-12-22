@@ -201,7 +201,7 @@ function flightRow(f) {
     call ? el('small', { textContent: 'Vol ' + call + ((f.dep || f.arr).e ? ', heure approximative' : '') }) : null);
 }
 function lastLine(moves) {
-  if (!moves) return 'Immatriculation inconnue des bases d’avions : vérifie l’orthographe';
+  if (!moves) return 'Code transpondeur introuvable : à saisir dans sa fiche';
   if (!moves.length) return 'Aucun vol capté hier ni aujourd’hui';
   const m = moves[moves.length - 1];
   return (m.k === 'a' ? 'Posé à ' : 'Parti de ') + (m.an || m.ap) + ', ' + dayOf(m.t).toLowerCase() + ' à ' + hm(m.t);
@@ -210,11 +210,23 @@ function lastLine(moves) {
 function planeSheet(p) {
   const fact = (k, v) => v ? el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v })) : null;
   const facts = el('dl', { className: 'facts' }, fact('Catégorie', CATEGORIES[p.cat] || 'Non classé'));
+  // Code transpondeur modifiable : utile quand les bases ne connaissent pas encore une immatriculation.
+  const codeInput = el('input', { className: 'field', value: (p.hex || '').toUpperCase(), maxLength: 6, placeholder: 'Ex. 06A3D5', autocapitalize: 'characters', 'aria-label': 'Code transpondeur de ' + p.reg });
+  codeInput.onchange = () => {
+    const v = codeInput.value.trim().toLowerCase();
+    if (v && !/^[0-9a-f]{6}$/.test(v)) { toast('Le code compte 6 caractères, de 0 à 9 et de A à F'); return; }
+    p.hex = v || undefined; missing.delete(p.reg); store.set(KEY, planes);
+    toast(v ? 'Code enregistré. Pense à renvoyer ta liste au robot.' : 'Code effacé');
+    flying.delete(p.reg); checkFlying(); planeSheet(p);
+  };
+  const codeBox = el('div', {},
+    el('p', { className: 'group', textContent: 'Code transpondeur (hex)' }), codeInput,
+    el('p', { className: 'help' }, 'Introuvable ou faux ? ', el('a', { href: 'https://globe.adsbexchange.com/?reg=' + encodeURIComponent(p.reg), target: '_blank', rel: 'noopener', textContent: 'Cherche ' + p.reg + ' sur ADS-B Exchange' }), ' : le code s’affiche à côté de « Hex », recopie-le ici.'));
   const box = el('div', {}, el('p', { className: 'help', textContent: 'Recherche des vols…' }));
   // Radar ADS-B Exchange intégré à la fiche, centré sur l'avion et qui le suit s'il vole.
   const mini = el('div', { className: 'mini' }, el('p', { className: 'help', textContent: 'Recherche du code transpondeur…' }));
   hexOf(p).then(h => {
-    if (!h) { mini.replaceChildren(el('p', { className: 'help', textContent: 'Radar indisponible : code transpondeur introuvable.' })); return; }
+    if (!h) { mini.replaceChildren(el('iframe', { title: 'Radar ADS-B Exchange, ' + p.reg, loading: 'lazy', sandbox: 'allow-scripts allow-same-origin allow-popups', src: 'https://globe.adsbexchange.com/?reg=' + encodeURIComponent(p.reg) })); return; }
     mini.replaceChildren(el('iframe', { title: 'Radar ADS-B Exchange, ' + p.reg, loading: 'lazy', sandbox: 'allow-scripts allow-same-origin allow-popups',
       src: 'https://globe.adsbexchange.com/?icao=' + h + '&showTrace=' + new Date().toISOString().slice(0, 10) }));
   });
@@ -222,6 +234,7 @@ function planeSheet(p) {
     el('h3', { className: 'section', textContent: 'Sur le radar ADS-B Exchange' }), mini,
     el('p', { className: 'help', textContent: 'Historique du jour de l’avion, avec sa position s’il vole en ce moment.' }),
     el('button', { className: 'secondary wide', textContent: 'Changer la catégorie', onclick: () => pickCategory(p, () => planeSheet(p)) }),
+    codeBox,
     el('h3', { className: 'section', textContent: 'Vols d’hier et d’aujourd’hui' }), box,
     el('p', { className: 'help', textContent: 'Ses prochains vols prévus sont consultables sur sa page FlightRadar24.' }),
     el('div', { className: 'two' },
@@ -236,9 +249,8 @@ function planeSheet(p) {
   movesOf(p).then(moves => {
     if (!$('sheet').open || $('stitle').textContent !== p.reg) return;
     const last = moves?.[moves.length - 1];
-    if (last) facts.prepend(...[fact('Modèle', last.ty), fact('Compagnie', company(last)), fact('Code transpondeur', (p.hex || '').toUpperCase())].filter(Boolean));
-    else if (p.hex) facts.prepend(fact('Code transpondeur', p.hex.toUpperCase()));
-    if (!moves) { box.replaceChildren(el('p', { className: 'help', textContent: 'Code transpondeur introuvable : impossible de retrouver ses vols.' })); return; }
+    if (last) facts.prepend(...[fact('Modèle', last.ty), fact('Compagnie', company(last))].filter(Boolean));
+    if (!moves) { box.replaceChildren(el('p', { className: 'help', textContent: 'Code transpondeur introuvable : saisis-le plus bas pour retrouver ses vols.' })); return; }
     if (!moves.length) { box.replaceChildren(el('p', { className: 'help', textContent: 'Aucun vol capté hier ni aujourd’hui en Europe de l’Ouest. Il est peut-être resté au sol ou a volé ailleurs.' })); return; }
     const out = [];
     let group = null;
@@ -388,7 +400,7 @@ async function locate(reg, hex) {
   note('Recherche de ' + reg + '…');
   const h = await hexOf(p);
   if (n !== pass) return;
-  if (!h) { note('Code transpondeur introuvable pour ' + reg + '.'); return; }
+  if (!h) { show('mine', '', 'https://globe.adsbexchange.com/?reg=' + encodeURIComponent(reg)); note(reg + ' : recherche directe sur ADS-B Exchange (code transpondeur inconnu de l’appli : saisis-le dans sa fiche pour le statut « En vol » et les alertes).'); return; }
   // Historique du jour (UTC, comme ADS-B Exchange) : trajectoire complète, boutons « previous / next » pour les autres jours.
   show('mine', '', 'https://globe.adsbexchange.com/?icao=' + h + '&showTrace=' + new Date().toISOString().slice(0, 10));
   note(reg + ' : historique du jour, avec sa position s’il vole. Les jours précédents sont accessibles dans le panneau History de la carte.');
