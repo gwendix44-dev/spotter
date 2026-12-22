@@ -119,13 +119,26 @@ def message(reg, ac, kind, near, world, seen, now):
         line = ("Liaison", place(world, took_off[0]) + " → " + place(world, near))
     elif took_off:
         line = ("Aéroport de décollage", place(world, took_off[0]))
+    elif landed_at(ac.get("hex", "")):
+        # Décollage hors de la zone relevée : il est très probablement reparti d'où il s'était posé.
+        line = ("Aéroport de décollage", place(world, landed_at(ac["hex"])) + ", d'après son dernier atterrissage relevé")
     else:
-        line = ("Aéroport de décollage", "inconnu")
+        line = ("Aéroport de décollage", "non relevé (hors zone suivie)")
     when = took_off[2] if kind == "vol" and took_off and now - took_off[2] < 3 * 3600 else now
     hour = time.strftime("%H:%M", time.localtime(when))
-    title = " · ".join([("🛬 " if kind == "approche" else "✈️ ") + reg, ac.get("t") or "type inconnu", company, line[1], hour])
+    title = " · ".join([("🛬 " if kind == "approche" else "✈️ ") + reg, ac.get("t") or "type inconnu", company, line[1].split(",")[0], hour])
     body = "\n".join([f"Immat : {reg}", f"Appareil : {ac.get('t') or 'inconnu'}", f"Compagnie : {company}", f"{line[0]} : {line[1]}", f"Heure : {hour}"])
     return title, body
+
+def landed_at(hexid):
+    """Dernier aéroport où l'avion s'est posé, d'après les vols d'hier et d'aujourd'hui publiés par le relevé."""
+    try:
+        with open(os.path.join(collect.OUT, "h", hexid.lower()[:2] + ".json")) as f:
+            moves = json.load(f).get(hexid.lower(), [])
+    except (OSError, ValueError):
+        return ""
+    arrivals = [m for m in moves if m.get("k") == "a"]
+    return arrivals[-1]["ap"] if arrivals and arrivals[-1] is moves[-1] else ""
 
 def load_world():
     try:
