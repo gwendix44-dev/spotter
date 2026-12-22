@@ -1,6 +1,6 @@
 """Alertes : lit la liste dans un dépôt privé, cherche les avions (adsb.lol), ouvre une issue par alerte.
 Le dépôt public ne doit rien afficher de la liste : aucune immat ni code dans les messages du journal."""
-import base64, json, os, sys, time, urllib.error, urllib.parse, urllib.request
+import base64, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 import collect
 
 GAP = 90 * 60  # sans signal en vol pendant 90 min : le prochain signal compte comme un nouveau vol
@@ -43,7 +43,7 @@ def resolve(planes, cache):
         time.sleep(0.5)
 
 def decide(reg, ac, mem, followed, now):
-    """Retourne la liste des alertes (titre, texte) pour un avion, et met à jour sa mémoire."""
+    """Renvoie les alertes à envoyer pour un avion ("vol" ou ("approche", aéroport)) et met à jour sa mémoire."""
     alt = ac.get("alt_baro")
     if ac.get("lat") is None or ac.get("seen_pos", 999) > 120: return []
     if alt == "ground" or not isinstance(alt, (int, float)):
@@ -56,17 +56,59 @@ def decide(reg, ac, mem, followed, now):
     code, name, dist = min(((c, n, collect.nm(ac["lat"], ac["lon"], la, lo)) for c, n, la, lo in collect.AIRPORTS), key=lambda x: x[2])
     near = code in followed and dist <= 40 and alt <= 15000 and ac.get("baro_rate", ac.get("geom_rate", 0)) <= -300
     done = mem.setdefault("near", [])
-    km = round(dist * 1.852)
-    where = f"à {km} km de {name} ({code})"
-    body = "\n".join([f"**{reg}** {ac.get('t', '')}", "", f"- Indicatif : {(ac.get('flight') or '').strip() or 'inconnu'}",
-        f"- Altitude : {round(alt * 0.3048 / 100) * 100} m", f"- Position : {where}", f"- Relevé : {time.strftime('%H:%M', time.localtime(now))}",
-        "", f"[Voir sur le radar](https://radar.planespotters.net/?icao={ac.get('hex', '')})"])
     if near and code not in done:
         done.append(code)
-        return [(f"🛬 {reg} approche {name} ({km} km)", body)]
+        return [("approche", code)]
     if new_flight:
-        return [(f"✈️ {reg} est en vol, {where}", body)]
+        return [("vol", None)]
     return []
+
+def place(world, code):
+    """Nom court d'un aéroport et son code, par exemple « Paris-Le Bourget (LFPB) »."""
+    n = world.names.get(code) if world else None
+    if not n:
+        return code
+    town = collect.city(n[1])
+    short = re.sub(r"\s+", " ", re.sub(r"\b(International|Airport|Airfield|Aerodrome|Air Base)\b|\(.*?\)", "", n[0])).strip(" -")
+    return (short if town and town.lower() in short.lower() else town or short) + f" ({code})"
+
+def message(reg, ac, kind, near, world, seen, now):
+    """Titre et texte de l'alerte : immat, appareil, compagnie, liaison ou aéroport de décollage, heure."""
+    call = (ac.get("flight") or "").strip()
+    flags = ac.get("dbFlags", 0)
+    company = world.airline(call) if world else ""
+    if not company:
+        company = "Vol privé" if call.replace("-", "") == reg.replace("-", "") else "Militaire" if flags & 1 else "Non identifiée"
+    route = world.routes.get(call) if world else None
+    last = seen.get(reg)
+    took_off = last if last and last[1] == "d" and now - last[2] < 12 * 3600 else None
+    if route:
+        line = ("Liaison", " → ".join(place(world, c) for c in route))
+    elif took_off and near:
+        line = ("Liaison", place(world, took_off[0]) + " → " + place(world, near))
+    elif took_off:
+        line = ("Aéroport de décollage", place(world, took_off[0]))
+    else:
+        line = ("Aéroport de décollage", "inconnu")
+    when = took_off[2] if kind == "vol" and took_off and now - took_off[2] < 3 * 3600 else now
+    hour = time.strftime("%H:%M", time.localtime(when))
+    title = " · ".join([("🛬 " if kind == "approche" else "✈️ ") + reg, ac.get("t") or "type inconnu", company, line[1], hour])
+    body = "\n".join([f"Immat : {reg}", f"Appareil : {ac.get('t') or 'inconnu'}", f"Compagnie : {company}", f"{line[0]} : {line[1]}", f"Heure : {hour}"])
+    return title, body
+
+def load_world():
+    try:
+        return collect.World()
+    except Exception as e:
+        print("référentiels indisponibles :", type(e).__name__, file=sys.stderr)
+        return None
+
+def load_seen():
+    base = os.environ.get("PAGES_URL", "").rstrip("/")
+    try:
+        return collect.get(base + "/data/seen.json") if base else {}
+    except Exception:
+        return {}
 
 def main():
     if not os.environ.get("ALERT_TOKEN"):
@@ -91,13 +133,17 @@ def main():
         found += collect.get("https://api.adsb.lol/v2/hex/" + ",".join(codes[i:i + 50])).get("ac", [])
         time.sleep(1)
     before = json.dumps(state, sort_keys=True)
+    world, seen = None, {}
     sent = 0
     for ac in found:
         reg = wanted.get(ac.get("hex", "").lower())
         if not reg: continue
         old = dict(memory.get(reg, {}), near=list(memory.get(reg, {}).get("near", [])))
         mem = memory.setdefault(reg, {})
-        for title, body in decide(reg, ac, mem, followed, now):
+        for kind, near in decide(reg, ac, mem, followed, now):
+            if world is None:
+                world, seen = load_world(), load_seen()  # chargés seulement s'il y a une alerte
+            title, body = message(reg, ac, kind, near, world, seen, now)
             try:
                 gh("POST", "/issues", {"title": title, "body": body}); sent += 1
             except Exception as e:

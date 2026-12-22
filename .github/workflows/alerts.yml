@@ -17,9 +17,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - id: day
+        run: echo "d=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+      # Mêmes référentiels que le relevé (compagnies, trajets, aéroports).
+      - uses: actions/cache@v4
+        with:
+          path: cache
+          key: ref-${{ steps.day.outputs.d }}
+          restore-keys: ref-
       - run: python3 alerts.py
         env:
           TZ: Europe/Paris
           ALERT_TEST: ${{ inputs.test }}
           ALERT_TOKEN: ${{ secrets.ALERTES_TOKEN }}
           ALERT_REPO: ${{ github.repository_owner }}/alertes
+          PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
