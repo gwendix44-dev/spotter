@@ -1,0 +1,25 @@
+name: Alertes
+on:
+  schedule:
+    - cron: "5-55/10 * * * *"
+  workflow_dispatch:
+    inputs:
+      test:
+        description: Envoyer une alerte d'essai
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: alertes
+jobs:
+  alertes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 alerts.py
+        env:
+          TZ: Europe/Paris
+          ALERT_TEST: ${{ inputs.test }}
+          ALERT_TOKEN: ${{ secrets.ALERTES_TOKEN }}
+          ALERT_REPO: ${{ github.repository_owner }}/alertes
