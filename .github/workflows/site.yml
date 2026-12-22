@@ -15,17 +15,27 @@ concurrency:
 jobs:
   site:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+      - id: day
+        run: echo "d=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
+      # Aéroports, pistes, trajets et compagnies : téléchargés une fois par jour au plus.
+      - uses: actions/cache@v4
+        with:
+          path: cache
+          key: ref-${{ steps.day.outputs.d }}
+          restore-keys: ref-
       - uses: actions/configure-pages@v5
         id: pages
-      - run: mkdir -p data && python3 collect.py
+      - run: python3 collect.py
         env:
           PAGES_URL: ${{ steps.pages.outputs.base_url }}
-      - run: mkdir _site && cp -r index.html style.css app.js demo.js manifest.webmanifest icon-*.png fonts data _site/
+          ADSB_LOL_KEY: ${{ secrets.ADSB_LOL_KEY }}
+      - run: mkdir _site && cp -r index.html style.css app.js demo.js sw.js manifest.webmanifest icon-*.png fonts data _site/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

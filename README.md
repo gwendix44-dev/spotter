@@ -8,9 +8,18 @@ Application web installable pour suivre les avions qu'on vise : radar, mouvement
 ![Écran sur ordinateur](docs/ecran-ordinateur.png)
 
 ## Ce qu'elle fait
-- Radar Planespotters intégré : militaires et LADD, tous, ou seulement les avions enregistrés.
-- Arrivées, départs et avions au sol, filtrés par compagnie, type, provenance ou catégorie.
-- Favoris et avions surveillés, avec photo et dernier passage.
+- **Aéroports** : décollages, atterrissages et avions vus au sol sur 24 h, pour tous les aéroports d'Europe de l'Ouest captés par les récepteurs. Filtres par compagnie, modèle, provenance ou destination, catégorie (militaires, LADD, vols privés, nouveaux venus) et avions enregistrés, plus une recherche libre.
+- **Radar** Planespotters intégré : militaires et LADD, tous les avions, ou seulement les avions enregistrés.
+- **Mes avions** : favoris et avions surveillés, avec photo, dernier passage et alertes par e-mail.
+
+## Comment ça marche
+Site statique, sans serveur. Une tâche GitHub Actions relève environ toutes les 10 minutes les positions de 10 zones de 250 milles nautiques (adsb.lol). D'un relevé à l'autre, l'état de chaque avion (au sol, en montée, en descente, disparu) date ses mouvements. Les trajets viennent des données VRS, les aéroports et pistes d'OurAirports. Les immatriculations enregistrées restent dans le navigateur.
+
+## Limites
+- Mouvements observés seulement : pas de vols programmés à venir (liens vers FlightRadar24 et FlightAware pour ça).
+- Un avion sans transpondeur actif ou hors couverture est invisible ; un mouvement bref entre deux relevés peut manquer.
+- L'aéroport d'un mouvement est déduit de la trajectoire et peut être faux entre deux aéroports proches.
+- Sans clé, adsb.lol accepte 500 requêtes par jour et par adresse : un secret facultatif `ADSB_LOL_KEY` augmente cette limite.
 
 ## Alertes par e-mail
 Un robot vérifie environ toutes les 10 minutes les avions de `liste.txt` (dépôt privé `alertes`) et ouvre une issue quand l'un d'eux est en vol ou approche un aéroport suivi. GitHub envoie l'e-mail.
@@ -24,14 +33,8 @@ Un robot vérifie environ toutes les 10 minutes les avions de `liste.txt` (dép�
 
 Facultatif : `aeroports.txt` (codes OACI) limite les aéroports d'approche. GitHub suspend les tâches planifiées après 60 jours sans activité sur un dépôt public.
 
-## Comment ça marche
-Site statique sans serveur ni compte. Une tâche GitHub Actions relève les positions (environ toutes les 10 minutes, souvent davantage), garde 24 h d'historique et republie le site. Les immatriculations enregistrées restent dans le navigateur.
-
-## Limites
-Relevés ponctuels : un mouvement bref peut manquer. Un avion qui n'émet pas ou hors couverture est invisible. Trajets et compagnies partiels.
-
 ## Sources et crédits
-[adsb.lol](https://adsb.lol) (ODbL), [adsbdb](https://www.adsbdb.com), [Planespotters.net](https://www.planespotters.net) (radar et photos, crédit affiché), police Barlow (OFL).
+[adsb.lol](https://adsb.lol) (ODbL), [VRS standing data](https://github.com/vradarserver/standing-data), [OurAirports](https://ourairports.com) (domaine public), [adsbdb](https://www.adsbdb.com), [Planespotters.net](https://www.planespotters.net) (radar et photos, crédit affiché), police Barlow (OFL).
 
 ## Installation
 Settings > Pages > Source : « GitHub Actions », puis lancer le workflow une première fois.

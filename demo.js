@@ -1,22 +1,60 @@
-// Mode démonstration (?demo) : données fictives, pour présenter l'appli sans attendre un relevé.
+// Mode démonstration (?demo) : mouvements fictifs, pour présenter l'appli sans attendre un relevé.
+// Les immatriculations sont inventées.
 window.DEMO = location.search.includes('demo') && (() => {
-  const t = Math.round(Date.now() / 1000);
-  const p = (apt, status, reg, type, airline, place, min, flags = {}) =>
-    ({ apt, status, reg, type, airline, place, seen: t - min * 60, hex: '000000', call: '', ...flags });
-  return {
-    updated: t - 240,
-    airports: [['LFPB','Le Bourget'],['LFPG','Paris-CDG'],['LFRS','Nantes'],['LSZH','Zurich'],['EGLL','Londres-Heathrow']].map(([code, name]) => ({ code, name })),
-    planes: [
-      p('LFPB','sol','A7-XAA','A346','Flotte d’État (exemple)','',4,{ladd:true}),
-      p('LFPB','sol','F-XBBB','A400','Armée de l’air','',6,{mil:true}),
-      p('LFPB','sol','M-XKYL','GLF6','Aviation privée','',11,{new:true}),
-      p('LFPB','sol','9H-XVJ','CL35','VistaJet','',14),
-      p('LFPB','sol','OE-XLX','F2TH','Aviation privée','',27),
-      p('LFPB','sol','HZ-XSK','B738','Flotte d’État (exemple)','',52,{ladd:true}),
-      p('LFPB','arrivee','HB-XJQ','PC24','Aviation privée','Genève',5),
-      p('LFPB','depart','D-XBIZ','E55P','Aviation privée','Munich',8),
-      p('LFPG','arrivee','F-XCCC','A320','Air France','Berlin',3),
-      p('LSZH','sol','HB-XME','A343','Edelweiss Air','',9),
+  const now = Math.round(Date.now() / 1000);
+  const m = min => now - min * 60;
+  const F = (k, min, r, ty, al, c, o, on, extra = {}) => ({ k, t: m(min), h: (r.replace(/\W/g, '').toLowerCase() + '000000').slice(0, 6), r, ty, c, al, f: 0, ...(o ? { o, on } : {}), ...extra });
+  const files = {
+    LFPB: [
+      F('a', 6, 'HB-XJQ', 'PC24', '', 'HBXJQ', 'LSGG', 'Genève', { f: 16 }),
+      F('d', 9, '9H-XVJ', 'CL35', 'Vistajet', 'VJT457', 'EGGW', 'Luton'),
+      F('a', 18, 'A7-XAA', 'A319', '', 'QAF01', 'OTHH', 'Doha', { f: 8 }),
+      F('d', 26, 'F-XBBB', 'F900', '', 'CTM0011', '', '', { f: 1 }),
+      F('a', 41, 'M-XKYL', 'GLF6', '', 'MXKYL', 'LFMN', 'Nice', { f: 16, n: 1 }),
+      F('d', 58, 'D-XBIZ', 'E55P', '', 'DXBIZ', 'EDDM', 'Munich', { f: 16 }),
+      F('a', 77, 'OE-XLX', 'F2TH', 'Global Jet Austria', 'GLJ12', 'LOWW', 'Vienne'),
+      F('d', 96, 'G-XJET', 'C68A', 'NetJets Europe', 'NJE611Q', 'EGLF', 'Farnborough'),
+      F('a', 130, 'HZ-XSK', 'B738', '', 'SVA001', 'OEJN', 'Djeddah', { f: 8, e: 1 }),
+      F('d', 160, 'CS-XNJ', 'E545', 'NetJets Europe', 'NJE780', 'LPPT', 'Lisbonne'),
+      F('g', 3, 'A7-XAA', 'A319', '', 'QAF01', '', '', { f: 8, t0: m(18) }),
+      F('g', 8, 'F-XRAF', 'FA7X', '', 'CTM0102', '', '', { f: 1, t0: m(220) }),
+      F('g', 12, 'VP-XBB', 'GL7T', '', 'VPXBB', '', '', { f: 16, t0: m(300), n: 1 }),
+      F('g', 35, 'HZ-XSK', 'B738', '', 'SVA001', '', '', { f: 8, t0: m(130) }),
     ],
+    LFRS: [
+      F('d', 4, 'EI-XNF', 'B38M', 'Ryanair', 'RYR47PY', 'EGSS', 'Londres'),
+      F('a', 11, 'OE-XJA', 'A320', 'easyJet Europe', 'EJU891R', 'LFMN', 'Nice'),
+      F('d', 23, 'F-XKBA', 'BCS3', 'Air France', 'AFR7721', 'LFPG', 'Paris'),
+      F('a', 31, 'F-XGTK', 'PIVI', '', 'FXGTK', '', '', { f: 16 }),
+      F('d', 47, 'EC-XVL', 'A20N', 'Vueling', 'VLG8812', 'LEBL', 'Barcelone'),
+      F('a', 64, 'F-XTVA', 'B738', 'Transavia France', 'TVF3511', 'GMMX', 'Marrakech'),
+      F('d', 88, 'F-XHRS', 'AT76', 'Chalair', 'CLG314', 'LFBD', 'Bordeaux'),
+      F('a', 121, 'G-XZWX', 'A320', 'easyJet', 'EZY6227', 'LFLL', 'Lyon', { e: 1 }),
+      F('g', 6, 'F-XTVA', 'B738', 'Transavia France', 'TVF3511', '', '', { t0: m(64) }),
+      F('g', 15, 'EI-XKC', 'B738', 'Ryanair', 'RYR4LT', '', '', { t0: m(400) }),
+    ],
+    LFPG: [
+      F('a', 2, 'F-XUVA', 'B77W', 'Air France', 'AFR11', 'KJFK', 'New York'),
+      F('d', 5, 'A6-XEB', 'A388', 'Emirates', 'UAE74', 'OMDB', 'Dubaï'),
+      F('d', 7, 'F-XOZJ', 'BCS3', 'Air France', 'AFR37QW', 'EGLL', 'Londres'),
+      F('a', 12, 'D-XIAF', 'A321', 'Lufthansa', 'DLH1028', 'EDDF', 'Francfort'),
+      F('d', 19, 'VN-XA99', 'A359', 'Vietnam Airlines', 'HVN18', 'VVNB', 'Hanoï'),
+      F('a', 33, 'N8XBF', 'B788', 'American Airlines', 'AAL754', 'KPHL', 'Philadelphie'),
+    ],
+  };
+  const name = { LFPB: ['LBG', 'Paris-Le Bourget', 'Paris', 'FR', 'L'], LFRS: ['NTE', 'Nantes Atlantique', 'Nantes', 'FR', 'L'], LFPG: ['CDG', 'Paris-Charles de Gaulle', 'Paris', 'FR', 'L'],
+    LSZH: ['ZRH', 'Zurich', 'Zurich', 'CH', 'L'], EGLL: ['LHR', 'Londres-Heathrow', 'Londres', 'GB', 'L'], LSGG: ['GVA', 'Genève', 'Genève', 'CH', 'L'] };
+  const count = (c, k) => (files[c] || []).filter(r => r.k === k).length;
+  const index = { updated: m(3), since: m(60 * 24 * 30), missed: [], airports: Object.entries(name).map(([c, n]) => [c, ...n, count(c, 'a'), count(c, 'd'), count(c, 'g')]) };
+  const seen = {};
+  for (const [c, rows] of Object.entries(files)) for (const r of rows) if (!seen[r.r] || seen[r.r][2] < r.t) seen[r.r] = [c, r.k, r.t, r.h];
+  return {
+    saved: [{ reg: 'A7-XAA', list: 'fav' }, { reg: 'F-XRAF', list: 'fav' }, { reg: 'HZ-XSK', list: 'watch' }],
+    file(path) {
+      if (path === 'data/index.json') return index;
+      if (path === 'data/seen.json') return seen;
+      const c = path.match(/data\/a\/(\w+)\.json/)?.[1];
+      return files[c] ? { code: c, updated: m(3), f: files[c] } : null;
+    },
   };
 })();
