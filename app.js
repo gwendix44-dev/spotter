@@ -2,7 +2,7 @@ const $ = id => document.getElementById(id);
 const all = s => [...document.querySelectorAll(s)];
 const demo = window.DEMO;
 const KEY = demo ? 'spotter.demo' : 'spotter.planes';
-const BASE = 'https://radar.planespotters.net/?lat=48.8&lon=2.4&zoom=5.5';
+const BASE = 'https://globe.adsbexchange.com/?lat=48.8&lon=2.4&zoom=5.5';
 const PATH = {
   plane: 'M21 16v-2l-8-5V3.500a1.500 1.500 0 00-3 0V9l-8 5v2l8-2.500V19l-2 1.500V22l3.500-1 3.500 1v-1.500L13 19v-5.500z',
   star: 'M12 3.500l2.600 5.300 5.900.900-4.200 4.100 1 5.800-5.300-2.800-5.300 2.800 1-5.800-4.200-4.100 5.900-.900z',
@@ -211,16 +211,16 @@ function planeSheet(p) {
   const fact = (k, v) => v ? el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v })) : null;
   const facts = el('dl', { className: 'facts' }, fact('Catégorie', CATEGORIES[p.cat] || 'Non classé'));
   const box = el('div', {}, el('p', { className: 'help', textContent: 'Recherche des vols…' }));
-  // Radar Planespotters intégré à la fiche, centré sur l'avion et qui le suit s'il vole.
+  // Radar ADS-B Exchange intégré à la fiche, centré sur l'avion et qui le suit s'il vole.
   const mini = el('div', { className: 'mini' }, el('p', { className: 'help', textContent: 'Recherche du code transpondeur…' }));
   hexOf(p).then(h => {
     if (!h) { mini.replaceChildren(el('p', { className: 'help', textContent: 'Radar indisponible : code transpondeur introuvable.' })); return; }
-    mini.replaceChildren(el('iframe', { title: 'Radar Planespotters, ' + p.reg, loading: 'lazy', sandbox: 'allow-scripts allow-same-origin allow-popups',
-      src: 'https://radar.planespotters.net/?icao=' + h + '&icaoFilter=' + h + '&zoom=6' }));
+    mini.replaceChildren(el('iframe', { title: 'Radar ADS-B Exchange, ' + p.reg, loading: 'lazy', sandbox: 'allow-scripts allow-same-origin allow-popups',
+      src: 'https://globe.adsbexchange.com/?icao=' + h + '&icaoFilter=' + h + '&zoom=6' }));
   });
   open(p.reg, shot(p.reg), facts,
-    el('h3', { className: 'section', textContent: 'Sur le radar Planespotters' }), mini,
-    el('p', { className: 'help', textContent: 'L’avion n’apparaît que s’il émet en ce moment : la carte l’affiche alors avec sa fiche Planespotters et sa trajectoire.' }),
+    el('h3', { className: 'section', textContent: 'Sur le radar ADS-B Exchange' }), mini,
+    el('p', { className: 'help', textContent: 'L’avion n’apparaît que s’il émet en ce moment : la carte l’affiche alors avec sa fiche et sa trajectoire.' }),
     el('button', { className: 'secondary wide', textContent: 'Changer la catégorie', onclick: () => pickCategory(p, () => planeSheet(p)) }),
     el('h3', { className: 'section', textContent: 'Vols d’hier et d’aujourd’hui' }), box,
     el('p', { className: 'help', textContent: 'Ses prochains vols prévus sont consultables sur sa page FlightRadar24.' }),
