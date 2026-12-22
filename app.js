@@ -88,10 +88,15 @@ function refresh() {
 
 async function getPhoto(reg) {
   if (demo || !reg) return null;
+  // Planespotters d'abord ; s'il refuse l'accès depuis le site, photo d'airport-data.com fournie par adsbdb.
   if (!photos.has(reg)) photos.set(reg, fetch('https://api.planespotters.net/pub/photos/reg/' + encodeURIComponent(reg))
     .then(r => { if (!r.ok) throw new Error(r.status); return r.json(); })
-    .then(j => j.photos?.[0] || null)
-    .catch(() => { photos.delete(reg); return null; }));
+    .then(j => { const p = j.photos?.[0]; return p ? { src: p.thumbnail_large.src, link: p.link, credit: '© ' + p.photographer + ' / Planespotters' } : null; })
+    .catch(() => null)
+    .then(p => p || fetch('https://api.adsbdb.com/v0/aircraft/' + encodeURIComponent(reg))
+      .then(r => r.ok ? r.json() : null)
+      .then(j => { const a = j?.response?.aircraft; return a?.url_photo ? { src: a.url_photo, link: a.url_photo, credit: 'Photo airport-data.com' } : null; })
+      .catch(() => null)));
   return photos.get(reg);
 }
 function shot(reg) {
@@ -100,8 +105,8 @@ function shot(reg) {
     if (!p) return;
     box.classList.add('has');
     box.replaceChildren(
-      el('a', { href: p.link, target: '_blank', rel: 'noopener' }, el('img', { src: p.thumbnail_large.src, alt: 'Photo de ' + reg, loading: 'lazy' })),
-      el('a', { className: 'credit', href: p.link, target: '_blank', rel: 'noopener', textContent: '© ' + p.photographer + ' / Planespotters' }));
+      el('a', { href: p.link, target: '_blank', rel: 'noopener' }, el('img', { src: p.src, alt: 'Photo de ' + reg, loading: 'lazy', onerror: () => { box.classList.remove('has'); box.replaceChildren(icon('plane')); } })),
+      el('a', { className: 'credit', href: p.link, target: '_blank', rel: 'noopener', textContent: p.credit }));
   });
   return box;
 }
@@ -316,6 +321,11 @@ function show(m, q) {
 // Le radar filtre par code transpondeur (hex), pas par immatriculation.
 async function hexOf(p) {
   if (p.hex) return p.hex;
+  // D'abord l'annuaire publié par le robot (avions vus hier ou aujourd'hui), puis la base adsbdb.
+  try {
+    const book = await getJSON('data/r/' + (p.reg.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 2) || '_') + '.json');
+    if (book?.[p.reg]) return (p.hex = book[p.reg]);
+  } catch (e) {}
   try {
     const r = await fetch('https://api.adsbdb.com/v0/aircraft/' + encodeURIComponent(p.reg), { signal: AbortSignal.timeout(8000) });
     if (r.ok) p.hex = (await r.json()).response?.aircraft?.mode_s?.toLowerCase();

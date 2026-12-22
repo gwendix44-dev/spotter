@@ -408,7 +408,7 @@ def export(world, state, now, covered):
                   f, ensure_ascii=False, separators=(",", ":"))
     with open(os.path.join(OUT, "seen.json"), "w") as f:
         json.dump(seen, f, separators=(",", ":"))
-    shards(world, per)
+    shards(world, per, state["ac"])
     live({h: [a["t"], a["alt"], a["c"]] for h, a in state["ac"].items() if a["t"] == now and not a["g"] and a["alt"] is not None})
     return len(index)
 
@@ -435,7 +435,7 @@ def live(flying, merge=False):
             json.dump(planes, f, separators=(",", ":"))
 
 
-def shards(world, today):
+def shards(world, today, state_ac):
     """Vols d'hier (journée complète) et d'aujourd'hui, rangés par avion dans 256 fichiers selon le début
     de leur code transpondeur : l'appli ne télécharge que ceux de ses avions, sans dévoiler la liste."""
     by = {}
@@ -457,6 +457,24 @@ def shards(world, today):
     for code, rows in today.items():
         for row in rows:
             add(row, code)
+    # Annuaire immatriculation -> code transpondeur, pour les avions inconnus des bases publiques.
+    regs = {}
+    for h, rows in by.items():
+        for r in rows:
+            if r.get("r"):
+                regs[r["r"]] = h
+    for h, a in state_ac.items():
+        if a.get("r"):
+            regs[a["r"]] = h
+    os.makedirs(os.path.join(OUT, "r"), exist_ok=True)
+    for name in os.listdir(os.path.join(OUT, "r")):
+        os.remove(os.path.join(OUT, "r", name))
+    book = {}
+    for reg, h in regs.items():
+        book.setdefault(re.sub(r"[^A-Z0-9]", "", reg.upper())[:2] or "_", {})[reg] = h
+    for prefix, part in book.items():
+        with open(os.path.join(OUT, "r", prefix + ".json"), "w") as f:
+            json.dump(part, f, separators=(",", ":"))
     out = {}
     for h, rows in by.items():
         rows.sort(key=lambda r: r["t"])
