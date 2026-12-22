@@ -19,6 +19,7 @@ REFS = {
     "airports.csv": ("https://davidmegginson.github.io/ourairports-data/airports.csv", 7 * DAY),
     "runways.csv": ("https://davidmegginson.github.io/ourairports-data/runways.csv", 7 * DAY),
     "routes.csv": ("https://vrs-standing-data.adsb.lol/routes.csv", DAY),
+    "aircraft.csv.gz": ("https://raw.githubusercontent.com/wiedehopf/tar1090-db/csv/aircraft.csv.gz", 7 * DAY),
     "airlines.csv": ("https://raw.githubusercontent.com/vradarserver/standing-data/main/airlines/schema-01/airlines.csv", 7 * DAY),
 }
 # Aéroports utilisés par le robot d'alertes pour « approche ».
@@ -72,6 +73,12 @@ def gap(a, b):
 # ---------- Référentiels ----------
 
 def ref(name):
+    path = ref_path(name)
+    return open(path, encoding="utf-8-sig", newline="")
+
+
+def ref_path(name):
+    """Télécharge un référentiel s'il manque ou a expiré, et renvoie son chemin."""
     url, ttl = REFS[name]
     path = os.path.join(REF, name)
     if not os.path.exists(path) or time.time() - os.path.getmtime(path) > ttl:
@@ -85,7 +92,7 @@ def ref(name):
             if not os.path.exists(path):
                 raise
             print("référentiel non rafraîchi :", name, e, file=sys.stderr)
-    return open(path, encoding="utf-8-sig", newline="")
+    return path
 
 
 def num(v, default=None):

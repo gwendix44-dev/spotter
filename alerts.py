@@ -31,16 +31,41 @@ def parse(text):
         out[parts[0]] = code
     return out
 
+def from_db(regs):
+    """Codes transpondeurs depuis la base tar1090 (en cache une semaine), pour les immats inconnues d'adsbdb."""
+    import gzip
+    want, out = set(regs), {}
+    try:
+        with gzip.open(collect.ref_path("aircraft.csv.gz"), "rt", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                parts = line.split(";", 2)
+                if len(parts) > 1 and parts[1] in want:
+                    out[parts[1]] = parts[0].lower()
+    except Exception as e:
+        print("base d'avions indisponible :", type(e).__name__, file=sys.stderr)
+    return out
+
 def resolve(planes, cache):
+    now = int(time.time())
     for reg, code in planes.items():
         if code or cache.get(reg):
             planes[reg] = code or cache[reg]
             continue
+        if now - cache.get("?" + reg, 0) < 86400:
+            continue  # introuvable hier : on réessaie une fois par jour
         try:
             planes[reg] = cache[reg] = collect.get("https://api.adsbdb.com/v0/aircraft/" + urllib.parse.quote(reg))["response"]["aircraft"]["mode_s"].lower()
         except Exception:
             pass
         time.sleep(0.5)
+    left = [reg for reg, code in planes.items() if not code and now - cache.get("?" + reg, 0) >= 86400]
+    if left:
+        found = from_db(left)
+        for reg in left:
+            if reg in found:
+                planes[reg] = cache[reg] = found[reg]
+            else:
+                cache["?" + reg] = now
 
 def decide(reg, ac, mem, followed, now):
     """Renvoie les alertes à envoyer pour un avion ("vol" ou ("approche", aéroport)) et met à jour sa mémoire."""

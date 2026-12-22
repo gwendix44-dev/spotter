@@ -201,7 +201,7 @@ function flightRow(f) {
     call ? el('small', { textContent: 'Vol ' + call + ((f.dep || f.arr).e ? ', heure approximative' : '') }) : null);
 }
 function lastLine(moves) {
-  if (!moves) return 'Code transpondeur introuvable';
+  if (!moves) return 'Immatriculation inconnue des bases d’avions : vérifie l’orthographe';
   if (!moves.length) return 'Aucun vol capté hier ni aujourd’hui';
   const m = moves[moves.length - 1];
   return (m.k === 'a' ? 'Posé à ' : 'Parti de ') + (m.an || m.ap) + ', ' + dayOf(m.t).toLowerCase() + ' à ' + hm(m.t);
@@ -318,6 +318,42 @@ function show(m, q) {
   if ($('map').getAttribute('src') !== BASE + q) $('map').src = BASE + q;
   all('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === m));
 }
+// Dernier recours : la base d'avions de tar1090 (celle d'adsb.lol et du radar Planespotters), lue au fil
+// du téléchargement (9 Mo compressés) et seulement pour les immatriculations encore introuvables.
+const missing = new Set();
+let scanning = null;
+function scanDb(extra) {
+  if (scanning) return scanning.then(() => extra?.hex ? null : extra && !missing.has(extra.reg) ? scanDb(extra) : null);
+  const want = new Map();
+  for (const p of [...planes, ...(extra ? [extra] : [])]) if (!p.hex && !missing.has(p.reg)) want.set(p.reg.toUpperCase(), [...(want.get(p.reg.toUpperCase()) || []), p]);
+  if (!want.size || typeof DecompressionStream === 'undefined') return Promise.resolve();
+  scanning = (async () => {
+    const r = await fetch('https://raw.githubusercontent.com/wiedehopf/tar1090-db/csv/aircraft.csv.gz');
+    if (!r.ok) throw new Error(r.status);
+    const reader = r.body.pipeThrough(new DecompressionStream('gzip')).pipeThrough(new TextDecoderStream()).getReader();
+    let rest = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const lines = (rest + value).split('\n');
+      rest = lines.pop();
+      for (const line of lines) {
+        const a = line.indexOf(';'), b = line.indexOf(';', a + 1);
+        const found = want.get(line.slice(a + 1, b));
+        if (!found) continue;
+        for (const p of found) p.hex = line.slice(0, a).toLowerCase();
+        want.delete(line.slice(a + 1, b));
+        if (!want.size) { reader.cancel(); return; }
+      }
+    }
+  })().catch(() => {}).finally(() => {
+    for (const [reg] of want) missing.add(reg);
+    store.set(KEY, planes);
+    scanning = null;
+  });
+  return scanning;
+}
+
 // Le radar filtre par code transpondeur (hex), pas par immatriculation.
 async function hexOf(p) {
   if (p.hex) return p.hex;
@@ -330,6 +366,7 @@ async function hexOf(p) {
     const r = await fetch('https://api.adsbdb.com/v0/aircraft/' + encodeURIComponent(p.reg), { signal: AbortSignal.timeout(8000) });
     if (r.ok) p.hex = (await r.json()).response?.aircraft?.mode_s?.toLowerCase();
   } catch (e) {}
+  if (!p.hex) await scanDb(planes.includes(p) ? null : p);
   return p.hex;
 }
 async function locate(reg, hex) {
