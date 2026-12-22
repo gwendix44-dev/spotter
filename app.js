@@ -181,8 +181,7 @@ function planeSheet(p) {
   const box = el('div', {}, el('p', { className: 'help', textContent: 'Recherche des vols…' }));
   open(p.reg, shot(p.reg), facts,
     el('h3', { className: 'section', textContent: 'Vols d’hier et d’aujourd’hui' }), box,
-    el('h3', { className: 'section', textContent: 'Prochains vols' }),
-    el('p', { className: 'help', textContent: 'Le programme à venir n’est pas encore branché. En attendant, il est consultable sur FlightRadar24.' }),
+    el('p', { className: 'help', textContent: 'Ses prochains vols prévus sont consultables sur sa page FlightRadar24.' }),
     el('div', { className: 'two' },
       el('button', { className: 'primary', textContent: 'Voir sur le radar', onclick: () => { close(); view('radar'); locate(p.reg, p.hex); } }),
       el('a', { className: 'secondary', textContent: 'FlightRadar24', target: '_blank', rel: 'noopener', href: 'https://www.flightradar24.com/data/aircraft/' + encodeURIComponent(p.reg.toLowerCase()) })),

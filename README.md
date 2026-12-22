@@ -18,7 +18,7 @@ Site statique, sans serveur. Chaque nuit, `archive.py` lit l'archive quotidienne
 ## Limites
 - Vols d'aujourd'hui incomplets (relevés espacés) ; ceux d'hier sont complets pour les avions captés.
 - Un avion sans transpondeur actif ou hors couverture est invisible ; l'aéroport est déduit de la trajectoire et peut être faux entre deux terrains proches.
-- Pas encore de programme des vols à venir.
+- Pas de programme des vols à venir (lien vers la page FlightRadar24 de l'avion).
 
 ## Alertes par e-mail
 Un robot vérifie environ toutes les 10 minutes les avions de `liste.txt` (dépôt privé `alertes`) et ouvre une issue quand l'un d'eux est en vol ou approche un aéroport suivi. GitHub envoie l'e-mail.
