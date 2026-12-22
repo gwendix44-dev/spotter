@@ -409,7 +409,30 @@ def export(world, state, now, covered):
     with open(os.path.join(OUT, "seen.json"), "w") as f:
         json.dump(seen, f, separators=(",", ":"))
     shards(world, per)
+    live({h: [a["t"], a["alt"], a["c"]] for h, a in state["ac"].items() if a["t"] == now and not a["g"] and a["alt"] is not None})
     return len(index)
+
+
+def live(flying, merge=False):
+    """Avions en vol au dernier relevé, rangés comme les vols récents (256 fichiers selon le code transpondeur)."""
+    folder = os.path.join(OUT, "live")
+    os.makedirs(folder, exist_ok=True)
+    by = {}
+    if merge:
+        for name in os.listdir(folder):
+            try:
+                with open(os.path.join(folder, name)) as f:
+                    by[name[:2]] = json.load(f)
+            except (OSError, ValueError):
+                continue
+    else:
+        for name in os.listdir(folder):
+            os.remove(os.path.join(folder, name))
+    for h, v in flying.items():
+        by.setdefault(h[:2], {})[h] = v
+    for prefix, planes in by.items():
+        with open(os.path.join(folder, prefix + ".json"), "w") as f:
+            json.dump(planes, f, separators=(",", ":"))
 
 
 def shards(world, today):

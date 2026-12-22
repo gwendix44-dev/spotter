@@ -7,7 +7,7 @@
 
 /* Repères visuels : panneaux de piste (jaune sur noir) et bandes de vol des contrôleurs.
    Bleu = arrivée, orange = départ, noir = au sol. */
-:root{--ink:#14181f;--mute:#5b6572;--line:#dde1e6;--apron:#eef0f3;--paper:#fff;--sign:#ffc400;--arr:#1f5fd0;--dep:#b85f00;--mil:#b4232a;--cond:"Barlow Condensed","Arial Narrow",sans-serif;--r:8px}
+:root{--air:#14803c;--ink:#14181f;--mute:#5b6572;--line:#dde1e6;--apron:#eef0f3;--paper:#fff;--sign:#ffc400;--arr:#1f5fd0;--dep:#b85f00;--mil:#b4232a;--cond:"Barlow Condensed","Arial Narrow",sans-serif;--r:8px}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
 body{display:flex;flex-direction:column;height:100dvh;background:var(--apron);color:var(--ink);font:400 15px/1.35 Barlow,system-ui,sans-serif;-webkit-tap-highlight-color:transparent;-webkit-font-smoothing:antialiased}
@@ -201,3 +201,14 @@ textarea.field{padding:10px 14px}
 .order{display:grid;grid-template-columns:auto 1fr 44px 44px;align-items:center;gap:8px;padding:6px 6px 6px 14px;margin-bottom:6px;background:var(--paper);border-radius:var(--r);box-shadow:0 0 0 1px var(--line)}
 .order .reg{font-size:24px}
 .order .icon:disabled{opacity:.250}
+
+/* En vol : liseré, pastille et texte verts. */
+.primary.wide,.secondary.wide{width:100%;margin-top:10px}
+.card{position:relative}
+.card.air{box-shadow:0 0 0 2px var(--air)}
+.card.air .sub{color:var(--air);font-weight:600}
+.badge{position:absolute;top:10px;left:10px;display:inline-flex;align-items:center;gap:6px;padding:3px 10px 3px 8px;border-radius:12px;background:var(--air);color:#fff;font-weight:700;font-size:13px}
+.badge::before{content:"";width:8px;height:8px;border-radius:4px;background:#fff}
+.chip.air[aria-pressed="true"]{background:var(--air)}
+.chip.air:not([aria-pressed="true"]){color:var(--air);box-shadow:inset 0 0 0 1.500px var(--air)}
+.facts .flying dd{color:var(--air)}

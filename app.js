@@ -22,9 +22,10 @@ const store = {
 
 let planes = store.get(KEY, null);
 if (!Array.isArray(planes)) planes = demo ? demo.saved : [];
-let list = 'fav', cat = '', sorting = false, mode = 'mil', pass = 0;
+let cat = '', sorting = false, mode = 'mil', pass = 0;
 const CATEGORIES = { gov: 'Govjet', mil: 'Militaire', biz: 'Bizjet', civ: 'Civil', cargo: 'Cargo', other: 'Autre' };
 const shardCache = new Map(); // vols récents, par début de code transpondeur
+const liveCache = new Map();  // avions en vol au dernier relevé, idem
 const photos = new Map(); // en mémoire seulement : les photos ne sont pas stockées
 
 /* ---------- Outils ---------- */
@@ -126,26 +127,19 @@ function addSheet() {
       kinds.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === e.currentTarget && kind === k));
     } })));
   const form = el('form', {}, input, err, el('p', { className: 'group', textContent: 'Catégorie (facultatif)' }), kinds,
-    el('div', { className: 'two' },
-      el('button', { className: 'primary', value: 'fav', textContent: 'Mettre en favori' }),
-      el('button', { className: 'secondary', value: 'watch', textContent: 'Surveiller' })),
-    el('p', { className: 'help', textContent: 'Les favoris forment ta liste principale, les avions surveillés sont rangés à part. Les deux apparaissent sur le radar avec « Les miens » et dans les alertes.' }));
+    el('button', { className: 'primary wide', textContent: 'Ajouter' }),
+    el('p', { className: 'help', textContent: 'L’avion apparaît dans ta liste, sur le radar avec « Les miens » et, une fois ta liste copiée dans liste.txt, dans les alertes.' }));
   form.onsubmit = e => {
     e.preventDefault();
-    const reg = input.value.trim().toUpperCase(), where = e.submitter?.value || 'fav';
+    const reg = input.value.trim().toUpperCase(), where = 'watch';
     if (!/^[A-Z0-9][A-Z0-9-]{1,9}$/.test(reg)) { err.textContent = 'Saisis une immatriculation, par exemple F-RARF.'; return; }
     close();
-    toast(put(reg, where, undefined, kind || undefined) ? reg + (where === 'fav' ? ' ajouté aux favoris' : ' ajouté aux surveillés') : 'Enregistrement impossible sur cet appareil');
+    toast(put(reg, where, undefined, kind || undefined) ? reg + ' ajouté' : 'Enregistrement impossible sur cet appareil');
   };
   open('Ajouter un avion', form);
   input.focus();
 }
 
-function move(p) {
-  p.list = p.list === 'fav' ? 'watch' : 'fav';
-  store.set(KEY, planes); refresh();
-  toast(p.reg + (p.list === 'fav' ? ' passé en favori' : ' passé en surveillé'), 'Annuler', () => { p.list = p.list === 'fav' ? 'watch' : 'fav'; store.set(KEY, planes); refresh(); });
-}
 function pickCategory(p, after) {
   const row = (k, name) => {
     const b = el('button', { className: 'opt', onclick: () => { p.cat = k; store.set(KEY, planes); close(); refresh(); if (after) after(); } }, el('span', { textContent: name }), el('span'));
@@ -169,6 +163,17 @@ async function movesOf(p) {
   if (!hex) return null;
   return (await shard(hex.slice(0, 2)))[hex] || [];
 }
+async function liveOf(p) {
+  const hex = p.hex || await hexOf(p);
+  if (!hex) return null;
+  const pre = hex.slice(0, 2), hit = liveCache.get(pre);
+  if (!hit || Date.now() - hit.at > 55000) liveCache.set(pre, { at: Date.now(), data: getJSON('data/live/' + pre + '.json').catch(() => ({})).then(d => d || {}) });
+  const v = (await liveCache.get(pre).data)[hex];
+  return v && Date.now() / 1000 - v[0] < 20 * 60 ? { t: v[0], alt: v[1], call: v[2] } : null;
+}
+const level = ft => ft >= 10000 ? 'FL' + String(Math.round(ft / 100)).padStart(3, '0') : Math.round(ft / 100) * 100 + ' ft';
+const airLine = v => 'En vol' + (v.call ? ', ' + v.call : '') + ', ' + level(v.alt) + ', vu ' + ago(v.t);
+
 // Associe chaque décollage à l'atterrissage qui suit : un vol = départ et arrivée, l'un des deux pouvant manquer.
 function flightsOf(moves) {
   const out = [];
@@ -199,12 +204,10 @@ function lastLine(moves) {
 
 function planeSheet(p) {
   const fact = (k, v) => v ? el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v })) : null;
-  const facts = el('dl', { className: 'facts' }, fact('Liste', p.list === 'fav' ? 'Favoris' : 'Surveillés'), fact('Catégorie', CATEGORIES[p.cat] || 'Non classé'));
+  const facts = el('dl', { className: 'facts' }, fact('Catégorie', CATEGORIES[p.cat] || 'Non classé'));
   const box = el('div', {}, el('p', { className: 'help', textContent: 'Recherche des vols…' }));
   open(p.reg, shot(p.reg), facts,
-    el('div', { className: 'two' },
-      el('button', { className: 'secondary', textContent: p.list === 'fav' ? 'Passer en surveillé' : 'Passer en favori', onclick: () => { move(p); planeSheet(p); } }),
-      el('button', { className: 'secondary', textContent: 'Changer la catégorie', onclick: () => pickCategory(p, () => planeSheet(p)) })),
+    el('button', { className: 'secondary wide', textContent: 'Changer la catégorie', onclick: () => pickCategory(p, () => planeSheet(p)) }),
     el('h3', { className: 'section', textContent: 'Vols d’hier et d’aujourd’hui' }), box,
     el('p', { className: 'help', textContent: 'Ses prochains vols prévus sont consultables sur sa page FlightRadar24.' }),
     el('div', { className: 'two' },
@@ -212,6 +215,10 @@ function planeSheet(p) {
       el('a', { className: 'secondary', textContent: 'FlightRadar24', target: '_blank', rel: 'noopener', href: 'https://www.flightradar24.com/data/aircraft/' + encodeURIComponent(p.reg.toLowerCase()) })),
     el('a', { className: 'link', textContent: 'Fiche Planespotters', target: '_blank', rel: 'noopener', href: 'https://www.planespotters.net/search?q=' + encodeURIComponent(p.reg) }),
     el('button', { className: 'link danger', textContent: 'Retirer de mes avions', onclick: () => { close(); remove(p.reg); } }));
+  liveOf(p).then(v => {
+    if (v && $('sheet').open && $('stitle').textContent === p.reg)
+      facts.prepend(el('div', { className: 'flying' }, el('dt', { textContent: 'Statut' }), el('dd', { textContent: airLine(v) })));
+  });
   movesOf(p).then(moves => {
     if (!$('sheet').open || $('stitle').textContent !== p.reg) return;
     const last = moves?.[moves.length - 1];
@@ -231,20 +238,19 @@ function planeSheet(p) {
   });
 }
 
+const flying = new Map(); // immat -> position si en vol au dernier relevé
+
 function renderPlanes() {
-  all('[data-list]').forEach(b => {
-    b.setAttribute('aria-pressed', b.dataset.list === list);
-    b.querySelector('i').textContent = planes.filter(p => p.list === b.dataset.list).length;
-  });
-  const inList = planes.filter(p => p.list === list);
+  const inList = planes;
   const used = Object.entries(CATEGORIES).filter(([k]) => inList.some(p => p.cat === k));
-  if (cat && !used.some(([k]) => k === cat) && cat !== 'none') cat = '';
-  const chip = (k, name, n) => el('button', { className: 'chip toggle', 'aria-pressed': cat === k, textContent: name + ' ' + n, onclick: () => { cat = k; renderPlanes(); } });
+  const air = inList.filter(p => flying.get(p.reg)).length;
+  if (cat && cat !== 'air' && cat !== 'none' && !used.some(([k]) => k === cat)) cat = '';
+  const chip = (k, name, n, extra = '') => el('button', { className: 'chip toggle' + extra, 'aria-pressed': cat === k, textContent: name + ' ' + n, onclick: () => { cat = cat === k && k ? '' : k; renderPlanes(); } });
   const unclassified = inList.filter(p => !CATEGORIES[p.cat]).length;
-  $('cats').replaceChildren(...(used.length ? [chip('', 'Tous', inList.length), ...used.map(([k, n]) => chip(k, n, inList.filter(p => p.cat === k).length)),
-    ...(unclassified ? [chip('none', 'Non classés', unclassified)] : [])] : []));
-  $('cats').hidden = !used.length;
-  const shown = inList.filter(p => !cat || (cat === 'none' ? !CATEGORIES[p.cat] : p.cat === cat));
+  $('cats').replaceChildren(chip('', 'Tous', inList.length), chip('air', 'En vol', air, ' air'), ...used.map(([k, n]) => chip(k, n, inList.filter(p => p.cat === k).length)),
+    ...(used.length && unclassified ? [chip('none', 'Non classés', unclassified)] : []));
+  $('cats').hidden = !inList.length;
+  const shown = inList.filter(p => !cat || (cat === 'air' ? flying.get(p.reg) : cat === 'none' ? !CATEGORIES[p.cat] : p.cat === cat));
   $('sort').setAttribute('aria-pressed', sorting);
   $('sort').hidden = inList.length < 2;
   if (sorting) {
@@ -265,19 +271,27 @@ function renderPlanes() {
     return;
   }
   const items = shown.map(p => {
-    const sub = el('span', { className: 'sub', textContent: 'Recherche du dernier vol…' });
-    movesOf(p).then(m => { sub.textContent = lastLine(m); store.set(KEY, planes); });
-    return el('li', { className: 'card' }, shot(p.reg),
+    const v = flying.get(p.reg);
+    const sub = el('span', { className: 'sub', textContent: v ? airLine(v) : 'Recherche du dernier vol…' });
+    if (!v) movesOf(p).then(m => { sub.textContent = lastLine(m); store.set(KEY, planes); });
+    return el('li', { className: 'card' + (v ? ' air' : '') }, shot(p.reg),
+      v ? el('span', { className: 'badge', textContent: 'En vol' }) : null,
       el('button', { className: 'open', onclick: () => planeSheet(p) },
         el('span', {}, el('span', { className: 'reg', textContent: p.reg }), sub), icon('right')),
       el('div', { className: 'quick' },
-        el('button', { className: 'chip', onclick: () => pickCategory(p) }, CATEGORIES[p.cat] || 'Choisir une catégorie', icon('down')),
-        el('button', { className: 'chip', textContent: p.list === 'fav' ? 'Passer en surveillé' : 'Passer en favori', onclick: () => move(p) })));
+        el('button', { className: 'chip', onclick: () => pickCategory(p) }, CATEGORIES[p.cat] || 'Choisir une catégorie', icon('down'))));
   });
-  if (!shown.length) items.push(empty(list === 'fav' ? 'Aucun favori' : 'Aucun avion surveillé', 'Ajoute une immatriculation pour suivre ses vols et le voir sur le radar.',
-    el('button', { className: 'primary', textContent: 'Ajouter un avion', onclick: addSheet })));
+  if (!shown.length) items.push(planes.length
+    ? empty(cat === 'air' ? 'Aucun avion en vol' : 'Aucun avion dans cette catégorie', cat === 'air' ? 'Aucun de tes avions n’a été vu en vol au dernier relevé.' : 'Change de filtre pour voir les autres.')
+    : empty('Aucun avion', 'Ajoute une immatriculation pour suivre ses vols et le voir sur le radar.', el('button', { className: 'primary', textContent: 'Ajouter un avion', onclick: addSheet })));
   if (planes.length) items.push(el('li', { className: 'export' }, el('button', { className: 'secondary', textContent: 'Copier ma liste pour les alertes', onclick: copyList })));
   $('list').replaceChildren(...items);
+}
+// Met à jour qui est en vol, puis redessine seulement si quelque chose a changé.
+async function checkFlying() {
+  const before = JSON.stringify([...flying]);
+  await Promise.all(planes.map(async p => { const v = await liveOf(p); if (v) flying.set(p.reg, v); else flying.delete(p.reg); }));
+  if (JSON.stringify([...flying]) !== before && !sorting && !$('planes').hidden) renderPlanes();
 }
 // Une ligne par avion, au format du fichier liste.txt lu par le robot d'alertes.
 async function copyList() {
@@ -344,10 +358,12 @@ function view(name) {
 
 all('nav button').forEach(b => b.onclick = () => view(b.dataset.view));
 all('[data-mode]').forEach(b => b.onclick = () => b.dataset.mode === 'mine' ? mine() : radar(b.dataset.mode));
-all('[data-list]').forEach(b => b.onclick = () => { list = b.dataset.list; cat = ''; renderPlanes(); });
 all('[data-open="add"]').forEach(b => b.onclick = addSheet);
 $('sort').onclick = () => { sorting = !sorting; renderPlanes(); };
 
 renderPlanes();
-setInterval(() => { if (!document.hidden && !$('planes').hidden) { shardCache.clear(); renderPlanes(); } }, 10 * 60000);
+checkFlying();
+setInterval(() => { if (!document.hidden) checkFlying(); }, 60000);
+setInterval(() => { if (!document.hidden && !$('planes').hidden && !sorting) { shardCache.clear(); renderPlanes(); } }, 10 * 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkFlying(); });
 if ('serviceWorker' in navigator && !demo) navigator.serviceWorker.register('sw.js').catch(() => {});

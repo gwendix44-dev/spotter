@@ -8,7 +8,7 @@ Application web installable pour suivre les avions qu'on vise : radar, mouvement
 ![Écran sur ordinateur](docs/ecran-ordinateur.png)
 
 ## Ce qu'elle fait
-- **Mes avions** : favoris et avions surveillés, avec photo, dernier vol et liste de leurs vols d'hier (journée complète) et d'aujourd'hui, départ et arrivée.
+- **Mes avions** : une liste unique, classable par catégorie (Govjet, Militaire, Bizjet, Civil, Cargo, Autre) et dans l'ordre voulu, avec statut « En vol » en vert, photo, dernier vol et liste de leurs vols d'hier (journée complète) et d'aujourd'hui, départ et arrivée.
 - **Radar** Planespotters intégré : militaires et LADD, tous les avions, ou seulement les avions enregistrés.
 - **Alertes par e-mail** quand un avion suivi décolle ou approche d'un aéroport.
 

@@ -130,6 +130,10 @@ def main():
     before = json.dumps(state, sort_keys=True)
     world, seen = None, {}
     sent = 0
+    # Les avions suivis volant hors de la zone relevée s'ajoutent à la liste « en vol » publiée par le relevé.
+    if os.path.isdir(os.path.join(collect.OUT, "live")):
+        collect.live({ac["hex"].lower(): [now, ac.get("alt_geom") if isinstance(ac.get("alt_geom"), (int, float)) else ac["alt_baro"], (ac.get("flight") or "").strip()]
+                      for ac in found if isinstance(ac.get("alt_baro"), (int, float)) and ac.get("seen_pos", 999) < 120}, merge=True)
     for ac in found:
         reg = wanted.get(ac.get("hex", "").lower())
         if not reg: continue

@@ -53,6 +53,8 @@ window.DEMO = location.search.includes('demo') && (() => {
     file(path) {
       if (path === 'data/index.json') return index;
       if (path === 'data/seen.json') return seen;
+      const lp = path.match(/data\/live\/(\w+)\.json/)?.[1];
+      if (lp) return lp === 'a7' ? { a7xaa0: [now - 240, 38000, 'QAF01'] } : lp === '9h' ? { '9hxvj0': [now - 420, 6500, 'VJT457'] } : {};
       const pre = path.match(/data\/h\/(\w+)\.json/)?.[1];
       if (pre) {
         const out = {};
