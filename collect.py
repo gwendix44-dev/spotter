@@ -408,7 +408,45 @@ def export(world, state, now, covered):
                   f, ensure_ascii=False, separators=(",", ":"))
     with open(os.path.join(OUT, "seen.json"), "w") as f:
         json.dump(seen, f, separators=(",", ":"))
+    shards(world, per)
     return len(index)
+
+
+def shards(world, today):
+    """Vols d'hier (journée complète) et d'aujourd'hui, rangés par avion dans 256 fichiers selon le début
+    de leur code transpondeur : l'appli ne télécharge que ceux de ses avions, sans dévoiler la liste."""
+    by = {}
+    def add(row, code):
+        if row["k"] not in ("a", "d") or not row.get("h"):
+            return
+        keep = {k: row[k] for k in ("k", "t", "c", "o", "on", "e", "r", "ty") if row.get(k)}
+        keep.update(ap=code, an=world.short(code))
+        by.setdefault(row["h"], []).append(keep)
+    folder = os.path.join(OUT, "j1", "a")
+    if os.path.isdir(folder):
+        for name in os.listdir(folder):
+            try:
+                with open(os.path.join(folder, name)) as f:
+                    for row in json.load(f)["f"]:
+                        add(row, name[:-5])
+            except (OSError, ValueError, KeyError):
+                continue
+    for code, rows in today.items():
+        for row in rows:
+            add(row, code)
+    out = {}
+    for h, rows in by.items():
+        rows.sort(key=lambda r: r["t"])
+        clean = []
+        for r in rows:  # hier et aujourd'hui se recouvrent : un même mouvement n'est gardé qu'une fois
+            if any(x["k"] == r["k"] and x["ap"] == r["ap"] and abs(x["t"] - r["t"]) < 1800 for x in clean[-3:]):
+                continue
+            clean.append(r)
+        out.setdefault(h[:2], {})[h] = clean
+    os.makedirs(os.path.join(OUT, "h"), exist_ok=True)
+    for prefix, planes in out.items():
+        with open(os.path.join(OUT, "h", prefix + ".json"), "w") as f:
+            json.dump(planes, f, ensure_ascii=False, separators=(",", ":"))
 
 
 def main():

@@ -22,12 +22,8 @@ const store = {
 
 let planes = store.get(KEY, null);
 if (!Array.isArray(planes)) planes = demo ? demo.saved : [];
-let pins = store.get('spotter.pins', ['LFRS', 'LFPB', 'LFPG']);
-let code = store.get('spotter.apt', 'LFRS');
-if (typeof code !== 'string' || !/^[A-Z]{4}$/.test(code)) code = 'LFRS';
-let jump = true, index = null, index1 = null, day = 'today', cur = null, seen = null, status = 'd', query = '', list = 'fav', mode = 'mil', pass = 0;
-let filters = { al: '', ty: '', place: '', cat: '', mine: false };
-const files = new Map();
+let list = 'fav', mode = 'mil', pass = 0;
+const shardCache = new Map(); // vols récents, par début de code transpondeur
 const photos = new Map(); // en mémoire seulement : les photos ne sont pas stockées
 
 /* ---------- Outils ---------- */
@@ -67,236 +63,6 @@ async function getJSON(path) {
   return r.json();
 }
 
-/* ---------- Aéroports ---------- */
-function apt(c) {
-  const row = index?.airports.find(a => a[0] === c) || index1?.airports.find(a => a[0] === c);
-  return row ? { code: row[0], iata: row[1], name: row[2], city: row[3], iso: row[4], typ: row[5], n: row[6] + row[7] + row[8] }
-    : { code: c, iata: '', name: '', city: '', iso: '', typ: '', n: 0 };
-}
-const label = a => a.name || a.city || a.code;
-const airline = r => r.al || r.op || (r.f & 16 ? 'Vol privé' : r.f & 1 ? 'Militaire' : 'Non identifiée');
-const place = r => r.o ? (r.on || r.o) + ' (' + r.o + ')' : '';
-
-async function loadIndex() {
-  try {
-    [index, index1] = await Promise.all([getJSON('data/index.json'), getJSON('data/j1/index.json').catch(() => null)]);
-  } catch (e) { $('when').textContent = 'Connexion impossible, nouvel essai dans une minute'; }
-}
-const dayLabel = d => new Date(d + 'T12:00:00Z').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
-async function loadAirport(force) {
-  const c = code, d = day, key = d + c, hit = files.get(key);
-  if (hit && !force && Date.now() - hit.at < (d === 'j1' ? 600000 : 60000)) { cur = hit.data; renderAirport(); return; }
-  try {
-    const path = d === 'j1' ? 'data/j1/a/' : 'data/a/';
-    const data = (await getJSON(path + c + '.json')) || { code: c, updated: index?.updated, day: index1?.day, f: [] };
-    files.set(key, { at: Date.now(), data });
-    if (c === code && d === day) { cur = data; renderAirport(); }
-  } catch (e) {
-    if (!cur) $('flights').replaceChildren(empty('Données indisponibles', 'Vérifie la connexion. L’appli réessaie toute seule.'));
-  }
-}
-function setAirport(c) {
-  code = c;
-  store.set('spotter.apt', c);
-  filters = { al: '', ty: '', place: '', cat: '', mine: false };
-  query = ''; $('q').value = '';
-  cur = null;
-  jump = true;
-  renderAirport();
-  loadAirport();
-}
-
-const isSaved = r => planes.some(p => (r.r && p.reg === r.r) || (r.h && p.hex === r.h));
-function matches(r) {
-  if (filters.al && airline(r) !== filters.al) return false;
-  if (filters.ty && (r.ty || 'Inconnu') !== filters.ty) return false;
-  if (filters.place && place(r) !== filters.place) return false;
-  if (filters.cat && !CATS[filters.cat][1](r)) return false;
-  if (filters.mine && !isSaved(r)) return false;
-  if (query) {
-    const q = norm(query);
-    if (![r.r, r.c, r.ty, r.al, r.on, r.o, r.h].some(v => norm(v).includes(q))) return false;
-  }
-  return true;
-}
-
-function renderAirport() {
-  const a = apt(code);
-  $('code').textContent = code;
-  $('aptname').textContent = a.name || code;
-  $('pin').setAttribute('aria-pressed', pins.includes(code));
-  const missed = index?.missed?.length ? ', relevé partiel' : '';
-  all('[data-day]').forEach(b => b.setAttribute('aria-pressed', b.dataset.day === day));
-  $('tabg').hidden = day === 'j1';
-  if (day === 'j1' && status === 'g') status = 'd';
-  $('when').textContent = !cur ? 'Chargement' : day === 'j1'
-    ? (index1 ? 'Hier, journée complète' : 'Journée d’hier pas encore calculée')
-    : (demo ? 'Données d’exemple, ' : 'Relevé ') + ago(cur.updated || index?.updated || 0) + missed;
-  const rows = cur?.f || [];
-  all('[data-status]').forEach(b => {
-    b.setAttribute('aria-pressed', b.dataset.status === status);
-    b.querySelector('i').textContent = cur ? rows.filter(r => r.k === b.dataset.status).length : '';
-  });
-  const now = rows.filter(r => r.k === status);
-  renderChips(now);
-  if (!cur) { $('flights').replaceChildren(empty('Chargement', 'Récupération des mouvements…')); return; }
-  const shown = now.filter(matches).sort((x, y) => x.t - y.t);
-  const out = [];
-  let hour = null;
-  for (const r of shown) {
-    const h = new Date(r.t * 1000).getHours();
-    if (h !== hour) { hour = h; out.push(el('li', { className: 'hour', textContent: (status === 'g' ? 'Vus vers ' : '') + h + ' h' })); }
-    out.push(strip(r));
-  }
-  if (!shown.length) out.push(now.length
-    ? empty('Aucun avion avec ces filtres', 'Retire un filtre ou change la recherche.', el('button', { className: 'primary', textContent: 'Tout afficher', onclick: () => { filters = { al: '', ty: '', place: '', cat: '', mine: false }; query = ''; $('q').value = ''; renderAirport(); } }))
-    : day === 'j1' && !index1 ? empty('Journée d’hier pas encore prête', 'Elle est calculée chaque nuit à partir de l’archive adsb.lol, publiée vers 4 h 30.')
-    : empty(status === 'g' ? 'Aucun avion vu au sol' : 'Aucun mouvement relevé', day === 'j1' ? 'Aucun avion capté sur cet aéroport hier.' : 'Rien sur les dernières 24 h. Les petits terrains et les avions sans transpondeur actif échappent souvent aux récepteurs.'));
-  out.push(more(a));
-  $('flights').replaceChildren(...out);
-  // Ordre chronologique. Aujourd'hui, on arrive directement sur les derniers mouvements ;
-  // hier, on part du début de la journée.
-  if (jump) {
-    jump = false;
-    const strips = $('flights').querySelectorAll('.strip');
-    if (day === 'today' && strips.length) strips[strips.length - 1].scrollIntoView({ block: 'end' });
-    else $('flights').scrollTop = 0;
-  }
-}
-
-function more(a) {
-  return el('li', { className: 'more' },
-    el('p', { textContent: day === 'j1'
-      ? 'Journée reconstituée à partir de toutes les traces de l’archive adsb.lol, privés et militaires compris. Seuls manquent les avions qui n’émettaient pas ou hors couverture.'
-      : 'Aujourd’hui : mouvements captés environ toutes les 10 minutes, donc incomplets. La journée complète est disponible le lendemain dans « Hier ». Les vols à venir n’y sont pas.' }),
-    el('div', { className: 'two' }, ...programme(a)));
-}
-function programme(a) {
-  const fr24 = a.iata ? 'https://www.flightradar24.com/data/airports/' + a.iata.toLowerCase() : 'https://www.flightradar24.com/airport/' + a.code.toLowerCase();
-  return [el('a', { className: 'secondary', href: fr24, target: '_blank', rel: 'noopener', textContent: 'FlightRadar24' }),
-    el('a', { className: 'secondary', href: 'https://www.flightaware.com/live/airport/' + a.code, target: '_blank', rel: 'noopener', textContent: 'FlightAware' })];
-}
-
-function renderChips(now) {
-  const defs = [['al', 'Compagnie', airline], ['ty', 'Modèle', r => r.ty || 'Inconnu']];
-  if (status !== 'g') defs.push(['place', status === 'a' ? 'Provenance' : 'Destination', place]);
-  const chips = defs.map(([key, name, get]) => {
-    const v = filters[key];
-    return el('button', { className: 'chip' + (v ? ' set' : ''), onclick: () => pick(name, now, get, key) }, v || name, icon('down'));
-  });
-  const c = filters.cat;
-  chips.push(el('button', { className: 'chip' + (c ? ' set' : ''), onclick: () => pickCat(now) }, c ? CATS[c][0] : 'Catégorie', icon('down')));
-  chips.push(el('button', { className: 'chip toggle', 'aria-pressed': filters.mine, textContent: 'Mes avions', onclick: () => { filters.mine = !filters.mine; renderAirport(); } }));
-  $('chips').replaceChildren(...chips);
-}
-
-function choices(title, items, current, choose) {
-  const search = el('input', { type: 'search', placeholder: 'Chercher', 'aria-label': 'Chercher dans ' + title.toLowerCase() });
-  const box = el('div');
-  const row = (v, text, n) => {
-    const b = el('button', { className: 'opt', onclick: () => { close(); choose(v); } }, el('span', { textContent: text }), el('span', { textContent: n }));
-    if (v === current) b.setAttribute('aria-current', 'true');
-    return b;
-  };
-  const draw = () => {
-    const q = norm(search.value);
-    box.replaceChildren(...items.filter(i => !q || norm(i[1]).includes(q)).map(i => row(...i)));
-  };
-  search.oninput = draw;
-  draw();
-  open(title, items.length > 8 ? el('label', { className: 'search' }, search) : null, box);
-}
-function pick(title, now, get, key) {
-  const counts = new Map();
-  for (const r of now) { const v = get(r); if (v) counts.set(v, (counts.get(v) || 0) + 1); }
-  const items = [['', 'Tout afficher', now.length], ...[...counts].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0])).map(([v, n]) => [v, v, n])];
-  choices(title, items, filters[key], v => { filters[key] = v; renderAirport(); });
-}
-function pickCat(now) {
-  const items = [['', 'Tout afficher', now.length], ...Object.entries(CATS).map(([k, [name, test]]) => [k, name, now.filter(test).length]).filter(i => i[2])];
-  choices('Catégorie', items, filters.cat, v => { filters.cat = v; renderAirport(); });
-}
-
-function strip(r) {
-  const saved = isSaved(r);
-  const tags = [r.f & 1 && el('span', { className: 'tag mil', textContent: 'Militaire' }), r.f & 8 && el('span', { className: 'tag', textContent: 'LADD' }),
-    r.f & 16 && el('span', { className: 'tag', textContent: 'Privé' }), r.n && el('span', { className: 'tag new', textContent: 'Nouveau ici' })].filter(Boolean);
-  const where = r.k === 'g' ? 'au sol depuis ' + hm(r.t0 || r.t) : r.on ? (r.k === 'a' ? 'de ' : 'vers ') + r.on : '';
-  const body = el('button', { className: 'body', onclick: () => planeSheet(r), 'aria-label': (r.r || r.c || r.h) + ', ' + WORD[r.k] + ' ' + hm(r.t) },
-    el('div', { className: 'time' }, el('b', { textContent: hm(r.t) }), r.k === 'g' ? el('small', { textContent: 'vu' }) : null),
-    el('div', { className: 'main' },
-      el('div', { className: 'top' }, el('span', { className: 'reg', textContent: r.r || r.c || r.h.toUpperCase() }), el('span', { className: 'type', textContent: r.ty || 'Type inconnu' })),
-      el('div', { className: 'rest' },
-        el('div', { className: 'sub' }, el('span', { className: 'op', textContent: airline(r) }), where && el('span', { textContent: where })),
-        tags.length ? el('div', { className: 'tags' }, ...tags) : null)));
-  const star = el('button', { className: 'star', disabled: !r.r && !r.h, 'aria-pressed': saved, 'aria-label': saved ? 'Retirer ' + (r.r || r.h) : 'Mettre ' + (r.r || r.h) + ' en favori',
-    onclick: () => { if (saved) remove(r.r || r.h); else { put(r.r || r.h.toUpperCase(), 'fav', r.h); toast((r.r || r.h) + ' ajouté aux favoris'); } } }, icon('star'));
-  return el('li', { className: 'strip ' + r.k }, el('span', { className: 'edge' }), body, star);
-}
-
-/* ---------- Choix de l'aéroport ---------- */
-function airportSheet() {
-  if (!index) { toast('La liste des aéroports n’est pas encore chargée'); return; }
-  let byCountry = false;
-  const src = day === 'j1' && index1 ? index1 : index;
-  const other = src === index ? index1 : index;
-  const known = new Set(src.airports.map(a => a[0]));
-  const toRow = r => ({ code: r[0], iata: r[1], name: r[2], city: r[3], iso: r[4], typ: r[5], n: src === index1 && !known.has(r[0]) ? 0 : r[6] + r[7] + r[8] });
-  const rows = [...src.airports.map(toRow), ...(other?.airports || []).filter(r => !known.has(r[0])).map(r => ({ ...toRow(r), n: 0 })),
-    ...pins.filter(p => !known.has(p) && !other?.airports.some(r => r[0] === p)).map(p => apt(p))];
-  const search = el('input', { type: 'search', placeholder: 'Ville, nom, code OACI ou IATA', 'aria-label': 'Chercher un aéroport', autocomplete: 'off' });
-  const sort = el('button', { className: 'link' });
-  const box = el('div');
-  const line = a => {
-    const b = el('button', { className: 'opt', onclick: () => { close(); setAirport(a.code); } },
-      el('span', {}, el('b', { textContent: a.code }), el('span', { className: 'nm' }, el('span', { textContent: a.name || a.code }), el('small', { textContent: [a.city, country(a.iso)].filter(Boolean).join(', ') }))),
-      el('span', { textContent: a.n ? a.n + ' mvt' : '' }));
-    if (a.code === code) b.setAttribute('aria-current', 'true');
-    return b;
-  };
-  const draw = () => {
-    const q = norm(search.value);
-    let found = q ? rows.filter(a => [a.code, a.iata, a.name, a.city, country(a.iso)].some(v => norm(v).includes(q))) : rows;
-    const out = [];
-    if (!q) {
-      const pinned = pins.map(p => rows.find(a => a.code === p)).filter(Boolean);
-      if (pinned.length) out.push(el('p', { className: 'group', textContent: 'Épinglés' }), ...pinned.map(line));
-    }
-    if (byCountry) {
-      found = [...found].sort((x, y) => country(x.iso).localeCompare(country(y.iso)) || y.n - x.n);
-      let last = null;
-      for (const a of found.slice(0, 300)) {
-        if (a.iso !== last) { last = a.iso; out.push(el('p', { className: 'group', textContent: country(a.iso) || 'Autres' })); }
-        out.push(line(a));
-      }
-    } else {
-      if (!q) out.push(el('p', { className: 'group', textContent: day === 'j1' ? 'Les plus actifs hier' : 'Les plus actifs sur 24 h' }));
-      out.push(...found.slice(0, 120).map(line));
-    }
-    if (q && !found.length) out.push(el('p', { className: 'help', textContent: 'Aucun aéroport de la zone suivie ne correspond, ou aucun mouvement n’y a été relevé depuis 24 h.' }));
-    if (found.length > (byCountry ? 300 : 120)) out.push(el('p', { className: 'help', textContent: 'Précise la recherche pour voir les autres aéroports.' }));
-    box.replaceChildren(...out);
-    sort.textContent = byCountry ? 'Classer par activité' : 'Classer par pays';
-  };
-  search.oninput = draw;
-  sort.onclick = () => { byCountry = !byCountry; draw(); };
-  draw();
-  open('Aéroports', el('label', { className: 'search' }, search), sort, box);
-  if (matchMedia('(min-width: 860px)').matches) search.focus();
-}
-
-function infoSheet() {
-  const a = apt(code);
-  const missed = index?.missed || [];
-  open(a.name || code,
-    el('div', { className: 'prose' },
-      el('p', { textContent: 'Les mouvements viennent d’un relevé des positions d’avions, environ toutes les 10 minutes (GitHub en décale parfois). Un départ est compté quand l’avion quitte le sol ou monte près de l’aéroport, une arrivée quand il descend ou se pose.' }),
-      el('p', { textContent: 'Sont absents : les vols à venir, les avions sans transpondeur actif et ceux sous la couverture des récepteurs. Pour le programme complet :' })),
-    el('div', { className: 'two' }, ...programme(a)),
-    missed.length ? el('p', { className: 'help', textContent: 'Dernier relevé incomplet, zones manquantes : ' + missed.join(', ') + '.' }) : null,
-    el('p', { className: 'help', textContent: 'Données : adsb.lol (licence ODbL), VRS standing data (trajets), OurAirports (aéroports), Planespotters.net (photos et radar).' }));
-}
-
 /* ---------- Avions enregistrés ---------- */
 function put(reg, where, hex) {
   const p = planes.find(x => x.reg === reg);
@@ -313,7 +79,6 @@ function remove(reg) {
   toast(old.reg + ' retiré', 'Annuler', () => { planes.splice(i, 0, old); store.set(KEY, planes); refresh(); });
 }
 function refresh() {
-  if (cur) renderAirport();
   renderPlanes();
   if (mode === 'mine') mine();
 }
@@ -368,57 +133,95 @@ function addSheet() {
   input.focus();
 }
 
-function planeSheet(r) {
-  const reg = r.r || r.reg || '';
-  const id = reg || (r.h || '').toUpperCase();
-  const p = planes.find(x => x.reg === id || (r.h && x.hex === r.h));
-  const fact = (k, v) => v ? el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v })) : null;
-  const a = r.ap ? apt(r.ap) : apt(code);
-  const when = (day === 'j1' && r.k && !r.ap ? 'hier ' : '') + 'à ' + hm(r.t);
-  const move = r.k ? (r.k === 'g' ? 'Vu au sol à ' + label(a) + ', ' + when : WORD[r.k] + ' ' + (r.k === 'a' ? 'à ' : 'de ') + label(a) + ', ' + when) : '';
-  const hex = r.h || p?.hex;
-  const actions = p
-    ? [el('button', { className: 'link', textContent: p.list === 'fav' ? 'Passer en surveillé' : 'Passer en favori', onclick: () => { put(p.reg, p.list === 'fav' ? 'watch' : 'fav'); planeSheet(r); } }),
-       el('button', { className: 'link danger', textContent: 'Retirer de mes avions', onclick: () => { close(); remove(p.reg); } })]
-    : [el('div', { className: 'two' },
-        el('button', { className: 'primary', textContent: 'Mettre en favori', onclick: () => { put(id, 'fav', r.h); toast(id + ' ajouté aux favoris'); planeSheet(r); } }),
-        el('button', { className: 'secondary', textContent: 'Surveiller', onclick: () => { put(id, 'watch', r.h); toast(id + ' ajouté aux surveillés'); planeSheet(r); } }))];
-  open(id, shot(reg),
-    el('dl', { className: 'facts' },
-      fact('Mouvement', move),
-      fact('Provenance', r.k === 'a' ? place(r) : ''), fact('Destination', r.k === 'd' ? place(r) : ''),
-      fact('Modèle', r.ty), fact('Compagnie', r.k ? airline(r) : ''), fact('Vol', r.c),
-      fact('Code transpondeur', hex ? hex.toUpperCase() : ''),
-      fact('Liste', p ? (p.list === 'fav' ? 'Favoris' : 'Surveillés') : ''),
-      fact('Détection', r.k && r.k !== 'g' ? (r.e ? 'Déduite de la trajectoire' : 'Observée') : '')),
-    ...actions,
-    el('div', { className: 'two' },
-      el('button', { className: 'secondary', textContent: 'Voir sur le radar', disabled: !hex && !reg, onclick: () => { close(); view('radar'); locate(id, hex); } }),
-      el('a', { className: 'secondary', textContent: 'Planespotters', target: '_blank', rel: 'noopener', href: 'https://www.planespotters.net/search?q=' + encodeURIComponent(reg || id) })),
-    reg ? el('a', { className: 'link', textContent: 'Historique sur FlightRadar24', target: '_blank', rel: 'noopener', href: 'https://www.flightradar24.com/data/aircraft/' + encodeURIComponent(reg.toLowerCase()) }) : null);
+/* ---------- Vols récents ---------- */
+const dayOf = t => { const d = new Date(t * 1000), n = new Date(); const k = x => x.toDateString();
+  return k(d) === k(n) ? 'Aujourd’hui' : k(d) === k(new Date(n - 86400000)) ? 'Hier' : d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }); };
+const company = r => r.al || r.op || (r.c && r.r && r.c.replace(/-/g, '') === r.r.replace(/-/g, '') ? 'Vol privé' : '');
+
+async function shard(prefix) {
+  if (!shardCache.has(prefix)) shardCache.set(prefix, getJSON('data/h/' + prefix + '.json').catch(() => ({})).then(d => d || {}));
+  return shardCache.get(prefix);
+}
+async function movesOf(p) {
+  const hex = await hexOf(p);
+  if (!hex) return null;
+  return (await shard(hex.slice(0, 2)))[hex] || [];
+}
+// Associe chaque décollage à l'atterrissage qui suit : un vol = départ et arrivée, l'un des deux pouvant manquer.
+function flightsOf(moves) {
+  const out = [];
+  for (let i = 0; i < moves.length; i++) {
+    const m = moves[i], next = moves[i + 1];
+    if (m.k === 'd' && next?.k === 'a' && next.t - m.t < 18 * 3600) { out.push({ dep: m, arr: next }); i++; }
+    else out.push(m.k === 'd' ? { dep: m } : { arr: m });
+  }
+  return out;
+}
+function flightRow(f) {
+  const from = f.dep ? f.dep.an || f.dep.ap : f.arr.on || f.arr.o || 'Provenance inconnue';
+  const to = f.arr ? f.arr.an || f.arr.ap : f.dep.on || f.dep.o || 'Destination inconnue';
+  const call = (f.dep || f.arr).c;
+  return el('li', { className: 'flight' },
+    el('div', { className: 'leg' },
+      el('b', { textContent: f.dep ? hm(f.dep.t) : '–' }), el('span', { textContent: from + (f.dep ? ' (' + f.dep.ap + ')' : '') })),
+    el('div', { className: 'leg' },
+      el('b', { textContent: f.arr ? hm(f.arr.t) : '–' }), el('span', { textContent: to + (f.arr ? ' (' + f.arr.ap + ')' : '') })),
+    call ? el('small', { textContent: 'Vol ' + call + ((f.dep || f.arr).e ? ', heure approximative' : '') }) : null);
+}
+function lastLine(moves) {
+  if (!moves) return 'Code transpondeur introuvable';
+  if (!moves.length) return 'Aucun vol capté hier ni aujourd’hui';
+  const m = moves[moves.length - 1];
+  return (m.k === 'a' ? 'Posé à ' : 'Parti de ') + (m.an || m.ap) + ', ' + dayOf(m.t).toLowerCase() + ' à ' + hm(m.t);
 }
 
-async function loadSeen() {
-  try { seen = (await getJSON('data/seen.json')) || {}; } catch (e) {}
-  for (const p of planes) if (!p.hex && seen?.[p.reg]) p.hex = seen[p.reg][3];
-  renderPlanes();
+function planeSheet(p) {
+  const fact = (k, v) => v ? el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v })) : null;
+  const facts = el('dl', { className: 'facts' }, fact('Liste', p.list === 'fav' ? 'Favoris' : 'Surveillés'));
+  const box = el('div', {}, el('p', { className: 'help', textContent: 'Recherche des vols…' }));
+  open(p.reg, shot(p.reg), facts,
+    el('h3', { className: 'section', textContent: 'Vols d’hier et d’aujourd’hui' }), box,
+    el('h3', { className: 'section', textContent: 'Prochains vols' }),
+    el('p', { className: 'help', textContent: 'Le programme à venir n’est pas encore branché. En attendant, il est consultable sur FlightRadar24.' }),
+    el('div', { className: 'two' },
+      el('button', { className: 'primary', textContent: 'Voir sur le radar', onclick: () => { close(); view('radar'); locate(p.reg, p.hex); } }),
+      el('a', { className: 'secondary', textContent: 'FlightRadar24', target: '_blank', rel: 'noopener', href: 'https://www.flightradar24.com/data/aircraft/' + encodeURIComponent(p.reg.toLowerCase()) })),
+    el('a', { className: 'link', textContent: 'Fiche Planespotters', target: '_blank', rel: 'noopener', href: 'https://www.planespotters.net/search?q=' + encodeURIComponent(p.reg) }),
+    el('button', { className: 'link', textContent: p.list === 'fav' ? 'Passer en surveillé' : 'Passer en favori', onclick: () => { put(p.reg, p.list === 'fav' ? 'watch' : 'fav'); planeSheet(p); } }),
+    el('button', { className: 'link danger', textContent: 'Retirer de mes avions', onclick: () => { close(); remove(p.reg); } }));
+  movesOf(p).then(moves => {
+    if (!$('sheet').open || $('stitle').textContent !== p.reg) return;
+    const last = moves?.[moves.length - 1];
+    if (last) facts.prepend(...[fact('Modèle', last.ty), fact('Compagnie', company(last)), fact('Code transpondeur', (p.hex || '').toUpperCase())].filter(Boolean));
+    else if (p.hex) facts.prepend(fact('Code transpondeur', p.hex.toUpperCase()));
+    if (!moves) { box.replaceChildren(el('p', { className: 'help', textContent: 'Code transpondeur introuvable : impossible de retrouver ses vols.' })); return; }
+    if (!moves.length) { box.replaceChildren(el('p', { className: 'help', textContent: 'Aucun vol capté hier ni aujourd’hui en Europe de l’Ouest. Il est peut-être resté au sol ou a volé ailleurs.' })); return; }
+    const out = [];
+    let group = null;
+    for (const f of flightsOf(moves)) {
+      const g = dayOf((f.dep || f.arr).t);
+      if (g !== group) { group = g; out.push(el('li', { className: 'hour', textContent: g })); }
+      out.push(flightRow(f));
+    }
+    box.replaceChildren(el('ul', { className: 'flights' }, ...out),
+      el('p', { className: 'help', textContent: 'Vols captés en Europe de l’Ouest. Hier : journée complète. Aujourd’hui : relevés toutes les 10 minutes, donc incomplets.' }));
+  });
 }
+
 function renderPlanes() {
   all('[data-list]').forEach(b => {
     b.setAttribute('aria-pressed', b.dataset.list === list);
     b.querySelector('i').textContent = planes.filter(p => p.list === b.dataset.list).length;
   });
   const shown = planes.filter(p => p.list === list);
-  const said = { a: 'Arrivé à ', d: 'Parti de ', g: 'Vu au sol à ' };
   const items = shown.map(p => {
-    const s = seen?.[p.reg];
-    const last = s ? said[s[1]] + label(apt(s[0])) + ' (' + s[0] + '), ' + ago(s[2]) : seen ? 'Pas vu depuis 24 h dans la zone suivie' : 'Recherche du dernier passage…';
+    const sub = el('span', { className: 'sub', textContent: 'Recherche du dernier vol…' });
+    movesOf(p).then(m => { sub.textContent = lastLine(m); store.set(KEY, planes); });
     return el('li', { className: 'card' }, shot(p.reg),
-      el('button', { className: 'open', onclick: () => planeSheet(s ? { r: p.reg, h: s[3], k: s[1], ap: s[0], t: s[2] } : { r: p.reg, h: p.hex }) },
-        el('span', {}, el('span', { className: 'reg', textContent: p.reg }), el('span', { className: 'sub', textContent: last })),
-        icon('right')));
+      el('button', { className: 'open', onclick: () => planeSheet(p) },
+        el('span', {}, el('span', { className: 'reg', textContent: p.reg }), sub), icon('right')));
   });
-  if (!shown.length) items.push(empty(list === 'fav' ? 'Aucun favori' : 'Aucun avion surveillé', 'Ajoute une immatriculation, ou touche l’étoile d’un avion dans la liste d’un aéroport.',
+  if (!shown.length) items.push(empty(list === 'fav' ? 'Aucun favori' : 'Aucun avion surveillé', 'Ajoute une immatriculation pour suivre ses vols et le voir sur le radar.',
     el('button', { className: 'primary', textContent: 'Ajouter un avion', onclick: addSheet })));
   if (planes.length) items.push(el('li', { className: 'export' }, el('button', { className: 'secondary', textContent: 'Copier ma liste pour les alertes', onclick: copyList })));
   $('list').replaceChildren(...items);
@@ -446,7 +249,6 @@ function show(m, q) {
 // Le radar filtre par code transpondeur (hex), pas par immatriculation.
 async function hexOf(p) {
   if (p.hex) return p.hex;
-  if (seen?.[p.reg]) return (p.hex = seen[p.reg][3]);
   try {
     const r = await fetch('https://api.adsbdb.com/v0/aircraft/' + encodeURIComponent(p.reg), { signal: AbortSignal.timeout(8000) });
     if (r.ok) p.hex = (await r.json()).response?.aircraft?.mode_s?.toLowerCase();
@@ -481,32 +283,17 @@ function radar(m) { pass++; note(''); show(m, m === 'mil' ? '&filterDbFlag=milit
 
 /* ---------- Navigation ---------- */
 function view(name) {
-  for (const n of ['radar', 'airport', 'planes']) $(n).hidden = n !== name;
+  for (const n of ['radar', 'planes']) $(n).hidden = n !== name;
   all('nav button').forEach(b => b.dataset.view === name ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   if (name === 'radar' && !$('map').getAttribute('src') && mode === 'mil') radar('mil');
-  if (name === 'planes') loadSeen();
+  if (name === 'planes') renderPlanes();
 }
 
 all('nav button').forEach(b => b.onclick = () => view(b.dataset.view));
 all('[data-mode]').forEach(b => b.onclick = () => b.dataset.mode === 'mine' ? mine() : radar(b.dataset.mode));
-all('[data-status]').forEach(b => b.onclick = () => { status = b.dataset.status; filters.place = ''; jump = true; renderAirport(); });
 all('[data-list]').forEach(b => b.onclick = () => { list = b.dataset.list; renderPlanes(); });
-all('[data-day]').forEach(b => b.onclick = () => { if (day === b.dataset.day) return; day = b.dataset.day; cur = null; jump = true; filters = { al: '', ty: '', place: '', cat: '', mine: false }; renderAirport(); loadAirport(); });
 all('[data-open="add"]').forEach(b => b.onclick = addSheet);
-$('apt').onclick = airportSheet;
-$('info').onclick = infoSheet;
-$('pin').onclick = () => {
-  pins = pins.includes(code) ? pins.filter(p => p !== code) : [code, ...pins];
-  store.set('spotter.pins', pins);
-  renderAirport();
-  toast(pins.includes(code) ? code + ' épinglé en tête de liste' : code + ' n’est plus épinglé');
-};
-let typing;
-$('q').oninput = () => { clearTimeout(typing); typing = setTimeout(() => { query = $('q').value.trim(); renderAirport(); }, 150); };
 
-renderAirport();
 renderPlanes();
-(async () => { await loadIndex(); await loadAirport(); })();
-setInterval(async () => { if (!document.hidden) { await loadIndex(); await loadAirport(day === 'today'); } }, 60000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) loadAirport(); });
+setInterval(() => { if (!document.hidden && !$('planes').hidden) { shardCache.clear(); renderPlanes(); } }, 10 * 60000);
 if ('serviceWorker' in navigator && !demo) navigator.serviceWorker.register('sw.js').catch(() => {});

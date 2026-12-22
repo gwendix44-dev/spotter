@@ -49,10 +49,18 @@ window.DEMO = location.search.includes('demo') && (() => {
   const seen = {};
   for (const [c, rows] of Object.entries(files)) for (const r of rows) if (!seen[r.r] || seen[r.r][2] < r.t) seen[r.r] = [c, r.k, r.t, r.h];
   return {
-    saved: [{ reg: 'A7-XAA', list: 'fav' }, { reg: 'F-XRAF', list: 'fav' }, { reg: 'HZ-XSK', list: 'watch' }],
+    saved: [{ reg: 'A7-XAA', list: 'fav', hex: 'a7xaa0' }, { reg: 'F-XBBB', list: 'fav', hex: 'fxbbb0' }, { reg: 'HZ-XSK', list: 'watch', hex: 'hzxsk0' }],
     file(path) {
       if (path === 'data/index.json') return index;
       if (path === 'data/seen.json') return seen;
+      const pre = path.match(/data\/h\/(\w+)\.json/)?.[1];
+      if (pre) {
+        const out = {};
+        for (const [c, rows] of Object.entries(files)) for (const r of rows) if (r.k !== 'g' && r.h.startsWith(pre))
+          (out[r.h] = out[r.h] || []).push({ ...r, ap: c, an: name[c] ? name[c][1] : c });
+        for (const k in out) out[k].sort((a, b) => a.t - b.t);
+        return out;
+      }
       const y = new Date((now - 86400) * 1000).toISOString().slice(0, 10);
       if (path === 'data/j1/index.json') return { day: y, airports: index.airports.map(a => [...a.slice(0, 6), a[6] * 9, a[7] * 9, 0]) };
       const c1 = path.match(/data\/j1\/a\/(\w+)\.json/)?.[1];
