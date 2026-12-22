@@ -25,7 +25,7 @@ if (!Array.isArray(planes)) planes = demo ? demo.saved : [];
 let pins = store.get('spotter.pins', ['LFRS', 'LFPB', 'LFPG']);
 let code = store.get('spotter.apt', 'LFRS');
 if (typeof code !== 'string' || !/^[A-Z]{4}$/.test(code)) code = 'LFRS';
-let index = null, index1 = null, day = 'today', cur = null, seen = null, status = 'd', query = '', list = 'fav', mode = 'mil', pass = 0;
+let jump = true, index = null, index1 = null, day = 'today', cur = null, seen = null, status = 'd', query = '', list = 'fav', mode = 'mil', pass = 0;
 let filters = { al: '', ty: '', place: '', cat: '', mine: false };
 const files = new Map();
 const photos = new Map(); // en mémoire seulement : les photos ne sont pas stockées
@@ -101,7 +101,7 @@ function setAirport(c) {
   filters = { al: '', ty: '', place: '', cat: '', mine: false };
   query = ''; $('q').value = '';
   cur = null;
-  $('flights').scrollTop = 0;
+  jump = true;
   renderAirport();
   loadAirport();
 }
@@ -140,7 +140,7 @@ function renderAirport() {
   const now = rows.filter(r => r.k === status);
   renderChips(now);
   if (!cur) { $('flights').replaceChildren(empty('Chargement', 'Récupération des mouvements…')); return; }
-  const shown = now.filter(matches).sort((x, y) => y.t - x.t);
+  const shown = now.filter(matches).sort((x, y) => x.t - y.t);
   const out = [];
   let hour = null;
   for (const r of shown) {
@@ -154,6 +154,14 @@ function renderAirport() {
     : empty(status === 'g' ? 'Aucun avion vu au sol' : 'Aucun mouvement relevé', day === 'j1' ? 'Aucun avion capté sur cet aéroport hier.' : 'Rien sur les dernières 24 h. Les petits terrains et les avions sans transpondeur actif échappent souvent aux récepteurs.'));
   out.push(more(a));
   $('flights').replaceChildren(...out);
+  // Ordre chronologique. Aujourd'hui, on arrive directement sur les derniers mouvements ;
+  // hier, on part du début de la journée.
+  if (jump) {
+    jump = false;
+    const strips = $('flights').querySelectorAll('.strip');
+    if (day === 'today' && strips.length) strips[strips.length - 1].scrollIntoView({ block: 'end' });
+    else $('flights').scrollTop = 0;
+  }
 }
 
 function more(a) {
@@ -481,9 +489,9 @@ function view(name) {
 
 all('nav button').forEach(b => b.onclick = () => view(b.dataset.view));
 all('[data-mode]').forEach(b => b.onclick = () => b.dataset.mode === 'mine' ? mine() : radar(b.dataset.mode));
-all('[data-status]').forEach(b => b.onclick = () => { status = b.dataset.status; filters.place = ''; $('flights').scrollTop = 0; renderAirport(); });
+all('[data-status]').forEach(b => b.onclick = () => { status = b.dataset.status; filters.place = ''; jump = true; renderAirport(); });
 all('[data-list]').forEach(b => b.onclick = () => { list = b.dataset.list; renderPlanes(); });
-all('[data-day]').forEach(b => b.onclick = () => { if (day === b.dataset.day) return; day = b.dataset.day; cur = null; filters = { al: '', ty: '', place: '', cat: '', mine: false }; $('flights').scrollTop = 0; renderAirport(); loadAirport(); });
+all('[data-day]').forEach(b => b.onclick = () => { if (day === b.dataset.day) return; day = b.dataset.day; cur = null; jump = true; filters = { al: '', ty: '', place: '', cat: '', mine: false }; renderAirport(); loadAirport(); });
 all('[data-open="add"]').forEach(b => b.onclick = addSheet);
 $('apt').onclick = airportSheet;
 $('info').onclick = infoSheet;
