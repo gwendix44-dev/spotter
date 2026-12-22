@@ -69,8 +69,14 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
+      # GitHub met parfois quelques secondes à rendre l'archive visible : en cas d'échec, on réessaie une fois.
       - uses: actions/deploy-pages@v4
         id: deploy
+        continue-on-error: true
+      - if: steps.deploy.outcome == 'failure'
+        run: sleep 20
+      - if: steps.deploy.outcome == 'failure'
+        uses: actions/deploy-pages@v4
       # En attendant le prochain relevé, les avions suivis sont vérifiés toutes les 3 minutes,
       # pour qu'une alerte parte moins de 15 minutes après le décollage.
       - name: Alertes rapides, puis relance
