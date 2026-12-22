@@ -216,11 +216,11 @@ function planeSheet(p) {
   hexOf(p).then(h => {
     if (!h) { mini.replaceChildren(el('p', { className: 'help', textContent: 'Radar indisponible : code transpondeur introuvable.' })); return; }
     mini.replaceChildren(el('iframe', { title: 'Radar ADS-B Exchange, ' + p.reg, loading: 'lazy', sandbox: 'allow-scripts allow-same-origin allow-popups',
-      src: 'https://globe.adsbexchange.com/?icao=' + h + '&icaoFilter=' + h + '&zoom=6' }));
+      src: 'https://globe.adsbexchange.com/?icao=' + h + '&showTrace=' + new Date().toISOString().slice(0, 10) }));
   });
   open(p.reg, shot(p.reg), facts,
     el('h3', { className: 'section', textContent: 'Sur le radar ADS-B Exchange' }), mini,
-    el('p', { className: 'help', textContent: 'L’avion n’apparaît que s’il émet en ce moment : la carte l’affiche alors avec sa fiche et sa trajectoire.' }),
+    el('p', { className: 'help', textContent: 'Historique du jour de l’avion, avec sa position s’il vole en ce moment.' }),
     el('button', { className: 'secondary wide', textContent: 'Changer la catégorie', onclick: () => pickCategory(p, () => planeSheet(p)) }),
     el('h3', { className: 'section', textContent: 'Vols d’hier et d’aujourd’hui' }), box,
     el('p', { className: 'help', textContent: 'Ses prochains vols prévus sont consultables sur sa page FlightRadar24.' }),
@@ -293,7 +293,8 @@ function renderPlanes() {
       el('button', { className: 'open', onclick: () => planeSheet(p) },
         el('span', {}, el('span', { className: 'reg', textContent: p.reg }), sub), icon('right')),
       el('div', { className: 'quick' },
-        el('button', { className: 'chip', onclick: () => pickCategory(p) }, CATEGORIES[p.cat] || 'Choisir une catégorie', icon('down'))));
+        el('button', { className: 'chip', onclick: () => pickCategory(p) }, CATEGORIES[p.cat] || 'Choisir une catégorie', icon('down')),
+        el('button', { className: 'chip', textContent: 'Radar', onclick: () => { view('radar'); locate(p.reg, p.hex); } })));
   });
   if (!shown.length) items.push(planes.length
     ? empty(cat === 'air' ? 'Aucun avion en vol' : 'Aucun avion dans cette catégorie', cat === 'air' ? 'Aucun de tes avions n’a été vu en vol au dernier relevé.' : 'Change de filtre pour voir les autres.')
@@ -323,9 +324,10 @@ async function copyList() {
 
 /* ---------- Radar ---------- */
 function note(text) { $('note').textContent = text; $('note').hidden = !text; }
-function show(m, q) {
+function show(m, q, full) {
   mode = m;
-  if ($('map').getAttribute('src') !== BASE + q) $('map').src = BASE + q;
+  const url = full || BASE + q;
+  if ($('map').getAttribute('src') !== url) $('map').src = url;
   all('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === m));
 }
 // Dernier recours : la base d'avions de tar1090 (celle d'adsb.lol et du radar Planespotters), lue au fil
@@ -387,8 +389,9 @@ async function locate(reg, hex) {
   const h = await hexOf(p);
   if (n !== pass) return;
   if (!h) { note('Code transpondeur introuvable pour ' + reg + '.'); return; }
-  show('mine', '&icao=' + h + '&icaoFilter=' + h);
-  note(reg + ' : visible seulement s’il émet et se trouve en zone couverte. Dézoome si besoin.');
+  // Historique du jour (UTC, comme ADS-B Exchange) : trajectoire complète, boutons « previous / next » pour les autres jours.
+  show('mine', '', 'https://globe.adsbexchange.com/?icao=' + h + '&showTrace=' + new Date().toISOString().slice(0, 10));
+  note(reg + ' : historique du jour, avec sa position s’il vole. Les jours précédents sont accessibles dans le panneau History de la carte.');
 }
 async function mine() {
   const n = ++pass;
