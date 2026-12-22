@@ -71,11 +71,22 @@ jobs:
           path: _site
       - uses: actions/deploy-pages@v4
         id: deploy
-      - name: Relance
+      # En attendant le prochain relevé, les avions suivis sont vérifiés toutes les 3 minutes,
+      # pour qu'une alerte parte moins de 15 minutes après le décollage.
+      - name: Alertes rapides, puis relance
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
+          TZ: Europe/Paris
+          ALERT_TOKEN: ${{ secrets.ALERTES_TOKEN }}
+          ALERT_REPO: ${{ github.repository_owner }}/alertes
+          PAGES_URL: ${{ steps.pages.outputs.base_url }}
         run: |
-          left=$(( 540 - ($(date +%s) - T0) ))
+          end=$(( T0 + 540 ))
+          while [ $(( end - $(date +%s) )) -gt 200 ]; do
+            sleep 180
+            python3 alerts.py || true
+          done
+          left=$(( end - $(date +%s) ))
           if [ "$left" -gt 0 ]; then sleep "$left"; fi
           gh api -X POST "repos/${{ github.repository }}/actions/workflows/site.yml/dispatches" -f ref=main
