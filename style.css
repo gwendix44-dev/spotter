@@ -187,3 +187,9 @@ textarea.field{padding:10px 14px}
 .flight .leg b{font:700 19px var(--cond);font-variant-numeric:tabular-nums}
 .flight .leg+.leg{margin-top:2px}
 .flight small{display:block;margin:3px 0 0 58px;color:var(--mute);font-size:12.500px}
+
+.cats{flex:none;margin:0;padding:10px 12px 2px}
+.kinds{display:flex;flex-wrap:wrap;gap:8px;margin-top:4px}
+.card .quick{display:flex;gap:8px;padding:0 14px 12px;flex-wrap:wrap}
+.card .quick .chip{min-height:34px;background:var(--apron);box-shadow:none;font-size:14px}
+@media (min-width:860px){#planes .cats{padding-inline:max(24px,calc((100% - 980px)/2))}}

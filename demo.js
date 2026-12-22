@@ -49,7 +49,7 @@ window.DEMO = location.search.includes('demo') && (() => {
   const seen = {};
   for (const [c, rows] of Object.entries(files)) for (const r of rows) if (!seen[r.r] || seen[r.r][2] < r.t) seen[r.r] = [c, r.k, r.t, r.h];
   return {
-    saved: [{ reg: 'A7-XAA', list: 'fav', hex: 'a7xaa0' }, { reg: 'F-XBBB', list: 'fav', hex: 'fxbbb0' }, { reg: 'HZ-XSK', list: 'watch', hex: 'hzxsk0' }],
+    saved: [{ reg: 'A7-XAA', list: 'fav', hex: 'a7xaa0', cat: 'gov' }, { reg: 'F-XBBB', list: 'fav', hex: 'fxbbb0', cat: 'mil' }, { reg: '9H-XVJ', list: 'fav', hex: '9hxvj0', cat: 'biz' }, { reg: 'HZ-XSK', list: 'watch', hex: 'hzxsk0', cat: 'gov' }],
     file(path) {
       if (path === 'data/index.json') return index;
       if (path === 'data/seen.json') return seen;
