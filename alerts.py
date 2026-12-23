@@ -32,16 +32,30 @@ def endurance(typ):
     return 6 * 3600 if typ else 10 * 3600
 
 def ongoing(mem, now):
-    """Le vol en mémoire est-il plausiblement toujours en cours, même sans signal (trou de couverture) ?"""
+    """Le vol est-il toujours en cours ? Oui tant que l'avion n'a pas été vu sous 1 000 ft au-dessus du sol
+    en descente puis disparu du radar (ou vu au sol) : un trou de couverture ne le fait pas « atterrir »."""
     last = mem.get("air")
     if not last: return False
-    quiet = now - last
-    if quiet <= FRESH: return True
-    if "alt" not in mem: return quiet <= GAP
-    alt, rate = mem["alt"], mem.get("rate") or 0
-    if alt < 5000 and rate < 500: return False                  # bas et pas en montée : il s'est posé
-    if alt < 15000 and rate <= -500: return quiet <= 45 * 60     # en descente : posé sous 45 min
-    return now - mem.get("since", last) <= endurance(mem.get("type"))
+    if "alt" not in mem: return now - last <= GAP   # ancienne mémoire
+    if mem.get("low") and now - last > 120: return False  # vu bas en descente, puis plus rien : posé
+    return True
+
+_ELEV = None
+def ground_height(lat, lon):
+    """Altitude du terrain le plus proche (aéroport à moins de 20 km), 0 sinon : sert à mesurer les 1 000 ft."""
+    global _ELEV
+    if _ELEV is None:
+        _ELEV = []
+        try:
+            import csv
+            for r in csv.DictReader(collect.ref("airports.csv")):
+                if r["type"] in ("large_airport", "medium_airport", "small_airport") and r["elevation_ft"]:
+                    _ELEV.append((float(r["latitude_deg"]), float(r["longitude_deg"]), float(r["elevation_ft"])))
+        except Exception as e:
+            print("altitudes des aéroports indisponibles :", type(e).__name__, file=sys.stderr)
+    best = min(((collect.km(lat, lon, la, lo), el) for la, lo, el in _ELEV if abs(la - lat) < 0.3 and abs(lo - lon) < 0.4),
+               default=None, key=lambda x: x[0])
+    return best[1] if best and best[0] <= 20 else 0
 
 def gh(method, path, body=None):
     req = urllib.request.Request("https://api.github.com/repos/" + os.environ["ALERT_REPO"] + path,
@@ -129,7 +143,14 @@ def decide(reg, ac, mem, now):
     if not isinstance(alt, (int, float)):
         return []
     here = in_france(ac["lat"], ac["lon"])
-    new_flight = not ongoing(mem, now)
+    rate = ac.get("baro_rate", ac.get("geom_rate"))
+    rate = int(rate) if isinstance(rate, (int, float)) else None
+    quiet = t - mem.get("air", t)
+    # Nouveau vol : le précédent s'est terminé, ou l'avion réapparaît en montée après une longue absence
+    # (décollage d'un aéroport non couvert), ou bien après une durée impossible pour un seul vol.
+    new_flight = (not ongoing(mem, now)
+                  or (quiet > 2 * 3600 and alt < 15000 and (rate or 0) >= 500)
+                  or (quiet > 3600 and t - mem.get("since", t) > endurance(mem.get("type"))))
     if new_flight:
         gnd = mem.get("gnd")
         mem.clear()
@@ -140,8 +161,9 @@ def decide(reg, ac, mem, now):
         was = mem.get("fr")
         if was is None and mem.get("pos0"): was = in_france(*mem["pos0"][:2])
         if was is None: was = here  # mémoire d'avant cette alerte : pas de fausse « entrée »
-    rate = ac.get("baro_rate", ac.get("geom_rate"))
-    mem.update(air=t, alt=int(alt), rate=int(rate) if isinstance(rate, (int, float)) else 0, fr=here,
+    height = (ac["alt_geom"] if isinstance(ac.get("alt_geom"), (int, float)) else alt) - (ground_height(ac["lat"], ac["lon"]) if alt < 20000 else 0)
+    down = (rate is not None and rate < 0) or (rate is None and alt < mem.get("alt", alt))
+    mem.update(air=t, alt=int(alt), rate=rate or 0, fr=here, low=height < 1000 and down,
                call=(ac.get("flight") or "").strip() or mem.get("call", ""), type=ac.get("t") or mem.get("type", ""))
     if new_flight:
         return [("vol", None)]
