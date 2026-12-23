@@ -10,7 +10,7 @@ Application web installable pour suivre les avions qu'on vise : radar, mouvement
 ## Ce qu'elle fait
 - **Mes avions** : une liste unique, classable par catégorie (Govjet, Militaire, Bizjet, Civil, Cargo, Autre) et dans l'ordre voulu, avec statut « En vol » en vert, photo, dernier vol et liste de leurs vols d'hier (journée complète) et d'aujourd'hui, départ et arrivée.
 - **Radar** ADS-B Exchange intégré : militaires et LADD, tous les avions, ou seulement les avions enregistrés.
-- **Alertes par e-mail** quand un avion suivi décolle ou approche d'un aéroport.
+- **Notifications** quand un avion suivi décolle (partout dans le monde) ou entre au-dessus de la France métropolitaine ou de la Corse, survols compris.
 
 ## Notifications
 « Activer les notifications » abonne l'appareil (Web Push) ; l'abonnement est envoyé au robot comme un fichier `abonnements/*.json` à valider dans le dépôt privé `alertes`. Les clés VAPID sont créées au premier passage et gardées dans ce dépôt ; seule la clé publique est publiée. Un abonnement expiré est supprimé.
@@ -24,7 +24,7 @@ Site statique, sans serveur. Chaque nuit, `archive.py` lit l'archive quotidienne
 - Pas de programme des vols à venir (lien vers la page FlightRadar24 de l'avion).
 
 ## Alertes par e-mail
-Un robot vérifie environ toutes les 10 minutes les avions de `liste.txt` (dépôt privé `alertes`) et ouvre une issue quand l'un d'eux est en vol ou approche un aéroport suivi. GitHub envoie l'e-mail.
+Un robot vérifie toutes les 3 minutes environ les avions de la liste (dépôt privé `alertes`, sources adsb.lol et adsb.fi), envoie une notification web et garde une issue en historique quand l'un d'eux décolle ou entre en France (frontière Natural Earth, `france.json`).
 
 1. Créer le dépôt **privé** `alertes`, avec un README.
 2. Dans l'appli, « Envoyer ma liste au robot » ouvre GitHub avec un fichier `listes/AAAAMMJJTHHMM.txt` déjà rempli : il suffit de valider. Le robot lit toujours le plus récent (à défaut, `liste.txt`).
@@ -33,7 +33,7 @@ Un robot vérifie environ toutes les 10 minutes les avions de `liste.txt` (dép�
 5. Dans les réglages de notifications GitHub : recevoir par e-mail ses propres activités.
 6. Essai : Actions > Alertes > Run workflow, en cochant « alerte d'essai ».
 
-Facultatif : `aeroports.txt` (codes OACI) limite les aéroports d'approche. GitHub suspend les tâches planifiées après 60 jours sans activité sur un dépôt public.
+GitHub suspend les tâches planifiées après 60 jours sans activité sur un dépôt public.
 
 ## Sources et crédits
 [adsb.lol](https://adsb.lol) (ODbL), [VRS standing data](https://github.com/vradarserver/standing-data), [OurAirports](https://ourairports.com) (domaine public), [adsbdb](https://www.adsbdb.com), [Planespotters.net](https://www.planespotters.net) (radar et photos, crédit affiché), police Barlow (OFL).

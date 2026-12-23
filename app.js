@@ -355,7 +355,7 @@ async function enablePush() {
   const name = 'abonnements/' + new Date().toISOString().replace(/[-:]/g, '').slice(0, 13) + '-' + Math.random().toString(36).slice(2, 6) + '.json';
   const url = 'https://github.com/' + REPO + '/new/main?filename=' + encodeURIComponent(name) + '&value=' + encodeURIComponent(JSON.stringify(sub.toJSON(), null, 2));
   open('Dernière étape',
-    el('p', { className: 'prose', textContent: 'Notifications autorisées sur cet appareil. GitHub va s’ouvrir avec ton abonnement déjà rempli : appuie deux fois sur « Commit changes ». Le robot t’enverra ensuite une notification à chaque décollage ou approche d’un de tes avions.' }),
+    el('p', { className: 'prose', textContent: 'Notifications autorisées sur cet appareil. GitHub va s’ouvrir avec ton abonnement déjà rempli : appuie deux fois sur « Commit changes ». Le robot t’enverra ensuite une notification à chaque décollage d’un de tes avions et dès qu’il entre au-dessus de la France.' }),
     el('a', { className: 'primary wide', href: url, target: '_blank', rel: 'noopener', textContent: 'Ouvrir GitHub', onclick: () => { close(); renderPlanes(); } }));
 }
 function pushState() {

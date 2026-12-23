@@ -8,6 +8,22 @@ FRESH = 20 * 60   # signal récent : l'avion est en vol, sans discussion
 HEAVY = ("B74", "B77", "B78", "B76", "A33", "A34", "A35", "A38", "MD11", "IL96", "IL62", "C17", "K35", "KC1", "A400", "C5")
 LONG = ("GLF", "GL5", "GL6", "GL7", "GLEX", "GA6", "GA7", "GA8", "FA6X", "FA7X", "FA8X", "F900", "B73", "B75", "A318", "A319", "A320", "A321", "C30J", "E35L", "CL60")
 
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "france.json")) as _f:
+    FRANCE = json.load(_f)["rings"]  # métropole et Corse (Natural Earth)
+
+def in_france(lat, lon):
+    """Le point est-il au-dessus de la France métropolitaine ou de la Corse ?"""
+    if not (41 < lat < 51.2 and -5.3 < lon < 9.7): return False
+    inside = False
+    for ring in FRANCE:
+        j = len(ring) - 1
+        for i in range(len(ring)):
+            (xi, yi), (xj, yj) = ring[i], ring[j]
+            if (yi > lat) != (yj > lat) and lon < (xj - xi) * (lat - yi) / (yj - yi) + xi:
+                inside = not inside
+            j = i
+    return inside
+
 def endurance(typ):
     """Durée de vol maximale plausible selon le type (heures), pour garder un avion « en vol » sans signal."""
     typ = typ or ""
@@ -100,8 +116,9 @@ def resolve(planes, cache):
             else:
                 cache["?" + reg] = now
 
-def decide(reg, ac, mem, followed, now):
-    """Renvoie les alertes à envoyer pour un avion ("vol" ou ("approche", aéroport)) et met à jour sa mémoire."""
+def decide(reg, ac, mem, now):
+    """Renvoie les alertes à envoyer pour un avion ("vol" au décollage, "france" à l'entrée en France)
+    et met à jour sa mémoire."""
     alt = ac.get("alt_baro")
     if ac.get("lat") is None or ac.get("seen_pos", 999) > 120: return []
     t = now - int(ac.get("seen_pos") or 0)
@@ -111,23 +128,25 @@ def decide(reg, ac, mem, followed, now):
         return []
     if not isinstance(alt, (int, float)):
         return []
+    here = in_france(ac["lat"], ac["lon"])
     new_flight = not ongoing(mem, now)
     if new_flight:
         gnd = mem.get("gnd")
         mem.clear()
         mem.update(since=t, pos0=[round(ac["lat"], 4), round(ac["lon"], 4), alt])
         if gnd and t - gnd[2] < 6 * 3600: mem["gnd"] = gnd
+        was = here  # décollage en France : l'alerte de décollage suffit
+    else:
+        was = mem.get("fr")
+        if was is None and mem.get("pos0"): was = in_france(*mem["pos0"][:2])
+        if was is None: was = here  # mémoire d'avant cette alerte : pas de fausse « entrée »
     rate = ac.get("baro_rate", ac.get("geom_rate"))
-    mem.update(air=t, alt=int(alt), rate=int(rate) if isinstance(rate, (int, float)) else 0,
+    mem.update(air=t, alt=int(alt), rate=int(rate) if isinstance(rate, (int, float)) else 0, fr=here,
                call=(ac.get("flight") or "").strip() or mem.get("call", ""), type=ac.get("t") or mem.get("type", ""))
-    code, name, dist = min(((c, n, collect.nm(ac["lat"], ac["lon"], la, lo)) for c, n, la, lo in collect.AIRPORTS), key=lambda x: x[2])
-    near = code in followed and dist <= 40 and alt <= 15000 and (rate or 0) <= -300
-    done = mem.setdefault("near", [])
-    if near and code not in done:
-        done.append(code)
-        return [("approche", code)]
     if new_flight:
         return [("vol", None)]
+    if here and not was:
+        return [("france", None)]
     return []
 
 def departure(world, mem):
@@ -172,7 +191,7 @@ def message(reg, ac, kind, near, world, seen, now, mem=None):
     when = took_off[2] if kind == "vol" and took_off and now - took_off[2] < 3 * 3600 else \
         mem["since"] if kind == "vol" and mem and mem.get("since") else now
     hour = time.strftime("%H:%M", time.localtime(when))
-    title = " · ".join([("🛬 " if kind == "approche" else "✈️ ") + reg, ac.get("t") or "type inconnu", company, line[1].split(",")[0], hour])
+    title = " · ".join([("🇫🇷 " if kind == "france" else "✈️ ") + reg, ac.get("t") or "type inconnu", company, line[1].split(",")[0], hour])
     body = "\n".join([f"Immat : {reg}", f"Appareil : {ac.get('t') or 'inconnu'}", f"Compagnie : {company}", f"{line[0]} : {line[1]}", f"Heure : {hour}"])
     return title, body
 
@@ -223,8 +242,6 @@ def main():
     cache, memory = state.setdefault("codes", {}), state.setdefault("planes", {})
     resolve(planes, cache)
     wanted = {code: reg for reg, code in planes.items() if code}
-    only = set(read("aeroports.txt")[0].upper().split())
-    followed = {a[0] for a in collect.AIRPORTS if not only or a[0] in only}
     codes, best = sorted(wanted), {}
     for base in ("https://api.adsb.lol/v2/hex/", "https://opendata.adsb.fi/api/v2/hex/"):
         for i in range(0, len(codes), 25):
@@ -243,12 +260,12 @@ def main():
     for ac in found:
         reg = wanted.get(ac.get("hex", "").lower())
         if not reg: continue
-        old = dict(memory.get(reg, {}), near=list(memory.get(reg, {}).get("near", [])))
+        old = json.loads(json.dumps(memory.get(reg, {})))
         mem = memory.setdefault(reg, {})
-        for kind, near in decide(reg, ac, mem, followed, now):
+        for kind, near in decide(reg, ac, mem, now):
             if world is None:
                 world, seen = load_world(), load_seen()  # chargés seulement s'il y a une alerte
-            if kind == "vol" and world and not mem.get("from"):
+            if world and not mem.get("from"):
                 mem["from"] = departure(world, mem)
                 if mem["from"]: mem["fn"] = place(world, mem["from"])
             title, body = message(reg, ac, kind, near, world, seen, now, mem)
