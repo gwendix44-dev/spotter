@@ -1,7 +1,7 @@
 """Alertes : lit la liste dans un dépôt privé, cherche les avions (adsb.lol), ouvre une issue par alerte.
 Le dépôt public ne doit rien afficher de la liste : aucune immat ni code dans les messages du journal."""
 import base64, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
-import collect
+import collect, push
 
 GAP = 90 * 60  # sans signal en vol pendant 90 min : le prochain signal compte comme un nouveau vol
 
@@ -157,9 +157,16 @@ def load_seen():
 def main():
     if not os.environ.get("ALERT_TOKEN"):
         print("Alertes non configurées."); return
+    try:
+        vapid = push.keys(gh, read)
+    except Exception as e:
+        vapid = None
+        print("notifications indisponibles :", type(e).__name__, file=sys.stderr)
+    subs = None
     if os.environ.get("ALERT_TEST") == "true":
         gh("POST", "/issues", {"title": "✈️ Test Spotter : les alertes fonctionnent", "body": "Ceci est un essai."})
-        print("Alerte d'essai créée."); return
+        n = push.send(gh, push.subscriptions(gh, read), vapid, "✈️ Test Spotter", "Les notifications fonctionnent.", "") if vapid else 0
+        print("Alerte d'essai créée,", n, "notification(s)."); return
     now = int(time.time())
     text = latest_list()
     planes = parse(text)
@@ -178,7 +185,7 @@ def main():
         time.sleep(1)
     before = json.dumps(state, sort_keys=True)
     world, seen = None, {}
-    sent = 0
+    sent = pushed = 0
     # Les avions suivis volant hors de la zone relevée s'ajoutent à la liste « en vol » publiée par le relevé.
     if os.path.isdir(os.path.join(collect.OUT, "live")):
         collect.live({ac["hex"].lower(): [now, ac.get("alt_geom") if isinstance(ac.get("alt_geom"), (int, float)) else ac["alt_baro"], (ac.get("flight") or "").strip()]
@@ -197,11 +204,19 @@ def main():
             except Exception as e:
                 memory[reg] = old  # on retentera au prochain passage
                 print("alerte non envoyée :", type(e).__name__, file=sys.stderr)
+                continue
+            if vapid:
+                try:
+                    if subs is None:
+                        subs = push.subscriptions(gh, read)
+                    pushed += push.send(gh, subs, vapid, title, body.replace("\n", " · ").replace(f"Immat : {reg} · ", ""), reg)
+                except Exception as e:
+                    print("notifications non envoyées :", type(e).__name__, file=sys.stderr)
     if json.dumps(state, sort_keys=True) != before or not sha:
         body = {"message": "état", "content": base64.b64encode(json.dumps(state).encode()).decode()}
         if sha: body["sha"] = sha
         gh("PUT", "/contents/etat.json", body)
-    print(len(planes), "avions suivis,", len(planes) - len(wanted), "sans code,", sent, "alertes")
+    print(len(planes), "avions suivis,", len(planes) - len(wanted), "sans code,", sent, "alertes,", pushed, "notifications")
 
 if __name__ == "__main__":
     main()

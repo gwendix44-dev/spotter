@@ -24,6 +24,7 @@ jobs:
           path: cache
           key: ref-${{ steps.day.outputs.d }}
           restore-keys: ref-
+      - run: pip install --quiet --disable-pip-version-check pywebpush
       - run: python3 alerts.py
         env:
           TZ: Europe/Paris

@@ -12,6 +12,9 @@ Application web installable pour suivre les avions qu'on vise : radar, mouvement
 - **Radar** ADS-B Exchange intégré : militaires et LADD, tous les avions, ou seulement les avions enregistrés.
 - **Alertes par e-mail** quand un avion suivi décolle ou approche d'un aéroport.
 
+## Notifications
+« Activer les notifications » abonne l'appareil (Web Push) ; l'abonnement est envoyé au robot comme un fichier `abonnements/*.json` à valider dans le dépôt privé `alertes`. Les clés VAPID sont créées au premier passage et gardées dans ce dépôt ; seule la clé publique est publiée. Un abonnement expiré est supprimé.
+
 ## Comment ça marche
 Site statique, sans serveur. Chaque nuit, `archive.py` lit l'archive quotidienne d'adsb.lol (environ 3,5 Go, lue au fil du téléchargement) et en tire tous les décollages et atterrissages de la veille en Europe de l'Ouest. En journée, une tâche GitHub Actions qui se relance elle-même relève les positions environ toutes les 10 minutes (`collect.py`). Les vols sont publiés par avion dans 256 petits fichiers rangés selon le code transpondeur : l'appli ne télécharge que ceux de ses avions, et la liste des avions suivis reste dans le navigateur.
 

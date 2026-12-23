@@ -104,7 +104,7 @@ main{order:0;flex:1;min-height:0;display:flex;flex-direction:column;width:100%}
 .card .open>span{display:flex;flex-direction:column;min-width:0;flex:1}
 .card .reg{font-size:30px}
 .card .sub{white-space:normal}
-.export{text-align:center;padding:6px 0 0}
+.export{display:flex;flex-direction:column;align-items:center;gap:10px;padding:6px 0 0}
 
 .empty{padding:40px 20px;text-align:center;color:var(--mute)}
 .empty h3{color:var(--ink);font-size:18px;font-weight:600;margin-bottom:4px}

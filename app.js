@@ -316,7 +316,7 @@ function renderPlanes() {
     ? q ? empty('Aucun avion trouvé', 'Aucune immatriculation de ta liste ne contient « ' + query + ' »' + (cat ? ' avec ce filtre' : '') + '.')
     : empty(cat === 'air' ? 'Aucun avion en vol' : 'Aucun avion dans cette catégorie', cat === 'air' ? 'Aucun de tes avions n’a été vu en vol au dernier relevé.' : 'Change de filtre pour voir les autres.')
     : empty('Aucun avion', 'Ajoute une immatriculation pour suivre ses vols et le voir sur le radar.', el('button', { className: 'primary', textContent: 'Ajouter un avion', onclick: addSheet })));
-  if (planes.length) items.push(el('li', { className: 'export' }, el('button', { className: 'secondary', textContent: 'Envoyer ma liste au robot', onclick: copyList })));
+  if (planes.length) items.push(el('li', { className: 'export' }, el('button', { className: 'secondary', textContent: 'Envoyer ma liste au robot', onclick: copyList }), pushState()));
   $('list').replaceChildren(...items);
 }
 // Met à jour qui est en vol, puis redessine seulement si quelque chose a changé.
@@ -325,6 +325,40 @@ async function checkFlying() {
   await Promise.all(planes.map(async p => { const v = await liveOf(p); if (v) flying.set(p.reg, v); else flying.delete(p.reg); }));
   if (JSON.stringify([...flying]) !== before && !sorting && !$('planes').hidden) renderPlanes();
 }
+/* ---------- Notifications ---------- */
+// L'appli s'abonne aux notifications du navigateur, puis l'abonnement est envoyé au robot
+// (même principe que la liste : un fichier déjà rempli à valider sur GitHub).
+const pushOK = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && !demo;
+const key64 = s => Uint8Array.from(atob((s + '==='.slice((s.length + 3) % 4)).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+async function enablePush() {
+  if (!pushOK()) { toast('Ce navigateur ne gère pas les notifications. Utilise Chrome.'); return; }
+  const vapid = await getJSON('data/vapid.json').catch(() => null);
+  if (!vapid?.public) { toast('Le robot prépare encore les notifications : réessaie dans 10 minutes.'); return; }
+  if (await Notification.requestPermission() !== 'granted') {
+    open('Notifications bloquées', el('p', { className: 'prose', textContent: 'Chrome a refusé les notifications pour Spotter. Pour les autoriser : ⋮ → Paramètres → Paramètres des sites → Notifications, puis autorise ce site, et recommence.' }));
+    return;
+  }
+  let sub;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    sub = await reg.pushManager.getSubscription();
+    if (sub && store.get('spotter.pushkey', '') !== vapid.public) { await sub.unsubscribe(); sub = null; }
+    sub = sub || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key64(vapid.public) });
+  } catch (e) { toast('Abonnement impossible : ' + e.message); return; }
+  store.set('spotter.pushkey', vapid.public);
+  store.set('spotter.push', sub.endpoint);
+  const name = 'abonnements/' + new Date().toISOString().replace(/[-:]/g, '').slice(0, 13) + '-' + Math.random().toString(36).slice(2, 6) + '.json';
+  const url = 'https://github.com/' + REPO + '/new/main?filename=' + encodeURIComponent(name) + '&value=' + encodeURIComponent(JSON.stringify(sub.toJSON(), null, 2));
+  open('Dernière étape',
+    el('p', { className: 'prose', textContent: 'Notifications autorisées sur cet appareil. GitHub va s’ouvrir avec ton abonnement déjà rempli : appuie deux fois sur « Commit changes ». Le robot t’enverra ensuite une notification à chaque décollage ou approche d’un de tes avions.' }),
+    el('a', { className: 'primary wide', href: url, target: '_blank', rel: 'noopener', textContent: 'Ouvrir GitHub', onclick: () => { close(); renderPlanes(); } }));
+}
+function pushState() {
+  if (!pushOK()) return null;
+  const on = Notification.permission === 'granted' && store.get('spotter.push', '');
+  return el('button', { className: 'secondary', textContent: on ? 'Notifications activées sur cet appareil' : 'Activer les notifications', onclick: enablePush });
+}
+
 // Envoie la liste au robot : ouvre GitHub sur un nouveau fichier déjà rempli dans le dépôt privé « alertes » ;
 // il ne reste qu'à valider (« Commit changes »). Le robot lit toujours le fichier le plus récent.
 const REPO = 'gwendix44-dev/alertes';
@@ -442,6 +476,11 @@ $('sort').onclick = () => { sorting = !sorting; renderPlanes(); };
 
 renderPlanes();
 checkFlying();
+{
+  const wanted = new URLSearchParams(location.search).get('avion');
+  const p = wanted && planes.find(x => x.reg === wanted);
+  if (p) { history.replaceState(null, '', location.pathname); planeSheet(p); }
+}
 setInterval(() => { if (!document.hidden) checkFlying(); }, 60000);
 setInterval(() => { if (!document.hidden && !$('planes').hidden && !sorting) { shardCache.clear(); renderPlanes(); } }, 10 * 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkFlying(); });
