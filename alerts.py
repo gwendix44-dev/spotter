@@ -3,7 +3,29 @@ Le dépôt public ne doit rien afficher de la liste : aucune immat ni code dans 
 import base64, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 import collect, push
 
-GAP = 90 * 60  # sans signal en vol pendant 90 min : le prochain signal compte comme un nouveau vol
+GAP = 90 * 60     # ancienne mémoire (sans altitude) : au-delà, le prochain signal compte comme un nouveau vol
+FRESH = 20 * 60   # signal récent : l'avion est en vol, sans discussion
+HEAVY = ("B74", "B77", "B78", "B76", "A33", "A34", "A35", "A38", "MD11", "IL96", "IL62", "C17", "K35", "KC1", "A400", "C5")
+LONG = ("GLF", "GL5", "GL6", "GL7", "GLEX", "GA6", "GA7", "GA8", "FA6X", "FA7X", "FA8X", "F900", "B73", "B75", "A318", "A319", "A320", "A321", "C30J", "E35L", "CL60")
+
+def endurance(typ):
+    """Durée de vol maximale plausible selon le type (heures), pour garder un avion « en vol » sans signal."""
+    typ = typ or ""
+    if typ.startswith(HEAVY): return 16 * 3600
+    if typ.startswith(LONG): return 13 * 3600
+    return 6 * 3600 if typ else 10 * 3600
+
+def ongoing(mem, now):
+    """Le vol en mémoire est-il plausiblement toujours en cours, même sans signal (trou de couverture) ?"""
+    last = mem.get("air")
+    if not last: return False
+    quiet = now - last
+    if quiet <= FRESH: return True
+    if "alt" not in mem: return quiet <= GAP
+    alt, rate = mem["alt"], mem.get("rate") or 0
+    if alt < 5000 and rate < 500: return False                  # bas et pas en montée : il s'est posé
+    if alt < 15000 and rate <= -500: return quiet <= 45 * 60     # en descente : posé sous 45 min
+    return now - mem.get("since", last) <= endurance(mem.get("type"))
 
 def gh(method, path, body=None):
     req = urllib.request.Request("https://api.github.com/repos/" + os.environ["ALERT_REPO"] + path,
@@ -82,15 +104,24 @@ def decide(reg, ac, mem, followed, now):
     """Renvoie les alertes à envoyer pour un avion ("vol" ou ("approche", aéroport)) et met à jour sa mémoire."""
     alt = ac.get("alt_baro")
     if ac.get("lat") is None or ac.get("seen_pos", 999) > 120: return []
-    if alt == "ground" or not isinstance(alt, (int, float)):
-        if alt == "ground": mem.clear()
-        return []
-    if now - mem.get("air", 0) > GAP:
+    t = now - int(ac.get("seen_pos") or 0)
+    if alt == "ground":
         mem.clear()
-    new_flight = "air" not in mem
-    mem["air"] = now
+        mem["gnd"] = [round(ac["lat"], 4), round(ac["lon"], 4), t]  # pour retrouver l'aéroport de décollage
+        return []
+    if not isinstance(alt, (int, float)):
+        return []
+    new_flight = not ongoing(mem, now)
+    if new_flight:
+        gnd = mem.get("gnd")
+        mem.clear()
+        mem.update(since=t, pos0=[round(ac["lat"], 4), round(ac["lon"], 4), alt])
+        if gnd and t - gnd[2] < 6 * 3600: mem["gnd"] = gnd
+    rate = ac.get("baro_rate", ac.get("geom_rate"))
+    mem.update(air=t, alt=int(alt), rate=int(rate) if isinstance(rate, (int, float)) else 0,
+               call=(ac.get("flight") or "").strip() or mem.get("call", ""), type=ac.get("t") or mem.get("type", ""))
     code, name, dist = min(((c, n, collect.nm(ac["lat"], ac["lon"], la, lo)) for c, n, la, lo in collect.AIRPORTS), key=lambda x: x[2])
-    near = code in followed and dist <= 40 and alt <= 15000 and ac.get("baro_rate", ac.get("geom_rate", 0)) <= -300
+    near = code in followed and dist <= 40 and alt <= 15000 and (rate or 0) <= -300
     done = mem.setdefault("near", [])
     if near and code not in done:
         done.append(code)
@@ -99,11 +130,21 @@ def decide(reg, ac, mem, followed, now):
         return [("vol", None)]
     return []
 
+def departure(world, mem):
+    """Aéroport de décollage d'après la dernière position au sol, ou le premier signal en vol s'il était bas."""
+    if not world: return ""
+    if mem.get("gnd"):
+        return world.nearest(mem["gnd"][0], mem["gnd"][1], 6) or ""
+    p = mem.get("pos0")
+    if p and p[2] < 6000:
+        return world.nearest(p[0], p[1], 35) or ""
+    return ""
+
 def place(world, code):
     """Nom court d'un aéroport et son code, par exemple « Paris-Le Bourget (LFPB) »."""
     return ((world.short(code) if world else "") or code) + f" ({code})"
 
-def message(reg, ac, kind, near, world, seen, now):
+def message(reg, ac, kind, near, world, seen, now, mem=None):
     """Titre et texte de l'alerte : immat, appareil, compagnie, liaison ou aéroport de décollage, heure."""
     call = (ac.get("flight") or "").strip()
     flags = ac.get("dbFlags", 0)
@@ -119,12 +160,17 @@ def message(reg, ac, kind, near, world, seen, now):
         line = ("Liaison", place(world, took_off[0]) + " → " + place(world, near))
     elif took_off:
         line = ("Aéroport de décollage", place(world, took_off[0]))
+    elif mem and mem.get("from") and near:
+        line = ("Liaison", place(world, mem["from"]) + " → " + place(world, near))
+    elif mem and mem.get("from"):
+        line = ("Aéroport de décollage", place(world, mem["from"]))
     elif landed_at(ac.get("hex", "")):
         # Décollage hors de la zone relevée : il est très probablement reparti d'où il s'était posé.
         line = ("Aéroport de décollage", place(world, landed_at(ac["hex"])) + ", d'après son dernier atterrissage relevé")
     else:
         line = ("Aéroport de décollage", "non relevé (hors zone suivie)")
-    when = took_off[2] if kind == "vol" and took_off and now - took_off[2] < 3 * 3600 else now
+    when = took_off[2] if kind == "vol" and took_off and now - took_off[2] < 3 * 3600 else \
+        mem["since"] if kind == "vol" and mem and mem.get("since") else now
     hour = time.strftime("%H:%M", time.localtime(when))
     title = " · ".join([("🛬 " if kind == "approche" else "✈️ ") + reg, ac.get("t") or "type inconnu", company, line[1].split(",")[0], hour])
     body = "\n".join([f"Immat : {reg}", f"Appareil : {ac.get('t') or 'inconnu'}", f"Compagnie : {company}", f"{line[0]} : {line[1]}", f"Heure : {hour}"])
@@ -179,17 +225,21 @@ def main():
     wanted = {code: reg for reg, code in planes.items() if code}
     only = set(read("aeroports.txt")[0].upper().split())
     followed = {a[0] for a in collect.AIRPORTS if not only or a[0] in only}
-    codes, found = sorted(wanted), []
-    for i in range(0, len(codes), 50):
-        found += collect.get("https://api.adsb.lol/v2/hex/" + ",".join(codes[i:i + 50])).get("ac", [])
-        time.sleep(1)
+    codes, best = sorted(wanted), {}
+    for base in ("https://api.adsb.lol/v2/hex/", "https://opendata.adsb.fi/api/v2/hex/"):
+        for i in range(0, len(codes), 25):
+            try:
+                for ac in collect.get(base + ",".join(codes[i:i + 25])).get("ac", []):
+                    h = ac.get("hex", "").lower()
+                    if h and (h not in best or ac.get("seen_pos", 999) < best[h].get("seen_pos", 999)):
+                        best[h] = ac
+            except Exception as e:
+                print("source indisponible :", base.split("/")[2], type(e).__name__, file=sys.stderr)
+            time.sleep(1.2)
+    found = list(best.values())
     before = json.dumps(state, sort_keys=True)
     world, seen = None, {}
     sent = pushed = 0
-    # Les avions suivis volant hors de la zone relevée s'ajoutent à la liste « en vol » publiée par le relevé.
-    if os.path.isdir(os.path.join(collect.OUT, "live")):
-        collect.live({ac["hex"].lower(): [now, ac.get("alt_geom") if isinstance(ac.get("alt_geom"), (int, float)) else ac["alt_baro"], (ac.get("flight") or "").strip()]
-                      for ac in found if isinstance(ac.get("alt_baro"), (int, float)) and ac.get("seen_pos", 999) < 120}, merge=True)
     for ac in found:
         reg = wanted.get(ac.get("hex", "").lower())
         if not reg: continue
@@ -198,7 +248,10 @@ def main():
         for kind, near in decide(reg, ac, mem, followed, now):
             if world is None:
                 world, seen = load_world(), load_seen()  # chargés seulement s'il y a une alerte
-            title, body = message(reg, ac, kind, near, world, seen, now)
+            if kind == "vol" and world and not mem.get("from"):
+                mem["from"] = departure(world, mem)
+                if mem["from"]: mem["fn"] = place(world, mem["from"])
+            title, body = message(reg, ac, kind, near, world, seen, now, mem)
             try:
                 gh("POST", "/issues", {"title": title, "body": body}); sent += 1
             except Exception as e:
@@ -212,6 +265,11 @@ def main():
                     pushed += push.send(gh, subs, vapid, title, body.replace("\n", " · ").replace(f"Immat : {reg} · ", ""), reg)
                 except Exception as e:
                     print("notifications non envoyées :", type(e).__name__, file=sys.stderr)
+    # Avions de la liste en vol, y compris ceux dont le signal est perdu (trou de couverture) : l'appli les
+    # affiche « en vol » tant que le vol est plausible. Champs : dernier signal, altitude, indicatif, vérifié à, départ.
+    if os.path.isdir(os.path.join(collect.OUT, "live")):
+        collect.live({h: [m["air"], m.get("alt"), m.get("call", ""), now, m.get("fn", "")]
+                      for h, reg in wanted.items() for m in [memory.get(reg, {})] if ongoing(m, now)}, merge=True)
     if json.dumps(state, sort_keys=True) != before or not sha:
         body = {"message": "état", "content": base64.b64encode(json.dumps(state).encode()).decode()}
         if sha: body["sha"] = sha

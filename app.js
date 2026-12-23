@@ -13,7 +13,7 @@ const CATS = { mil: ['Militaires', r => r.f & 1], ladd: ['LADD', r => r.f & 8], 
 const region = (() => { try { return new Intl.DisplayNames(['fr'], { type: 'region' }); } catch (e) { return null; } })();
 const country = iso => { try { return (iso && region?.of(iso)) || iso || ''; } catch (e) { return iso || ''; } };
 const hm = t => new Date(t * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
-const ago = t => { const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60)); return m < 1 ? 'à l’instant' : 'il y a ' + (m < 60 ? m + ' min' : Math.round(m / 60) + ' h'); };
+const ago = t => { const m = Math.max(0, Math.round((Date.now() / 1000 - t) / 60)); return m < 1 ? 'à l’instant' : 'il y a ' + (m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + String(m % 60).padStart(2, '0') : '')); };
 const norm = s => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/-/g, '');
 const store = {
   get: (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch (e) { return d; } },
@@ -174,10 +174,14 @@ async function liveOf(p) {
   const pre = hex.slice(0, 2), hit = liveCache.get(pre);
   if (!hit || Date.now() - hit.at > 55000) liveCache.set(pre, { at: Date.now(), data: getJSON('data/live/' + pre + '.json').catch(() => ({})).then(d => d || {}) });
   const v = (await liveCache.get(pre).data)[hex];
-  return v && Date.now() / 1000 - v[0] < 20 * 60 ? { t: v[0], alt: v[1], call: v[2] } : null;
+  if (!v) return null;
+  // Signal de moins de 20 min, ou vol que le robot juge toujours en cours malgré un trou de couverture
+  // (vérifié il y a moins de 25 min, pour ne pas afficher « en vol » si le robot s'arrête).
+  const now = Date.now() / 1000, fresh = now - v[0] < 20 * 60, kept = v[3] && now - v[3] < 25 * 60;
+  return fresh || kept ? { t: v[0], alt: v[1], call: v[2], lost: !fresh, from: v[4] || '' } : null;
 }
 const level = ft => ft >= 10000 ? 'FL' + String(Math.round(ft / 100)).padStart(3, '0') : Math.round(ft / 100) * 100 + ' ft';
-const airLine = v => 'En vol' + (v.call ? ', ' + v.call : '') + ', ' + level(v.alt) + ', vu ' + ago(v.t);
+const airLine = v => 'En vol' + (v.call ? ', ' + v.call : '') + (v.alt != null ? ', ' + level(v.alt) : '') + (v.lost ? ', dernier signal ' : ', vu ') + ago(v.t);
 
 // Associe chaque décollage à l'atterrissage qui suit : un vol = départ et arrivée, l'un des deux pouvant manquer.
 function flightsOf(moves) {
@@ -244,7 +248,8 @@ function planeSheet(p) {
     el('button', { className: 'link danger', textContent: 'Retirer de mes avions', onclick: () => { close(); remove(p.reg); } }));
   liveOf(p).then(v => {
     if (v && $('sheet').open && $('stitle').textContent === p.reg)
-      facts.prepend(el('div', { className: 'flying' }, el('dt', { textContent: 'Statut' }), el('dd', { textContent: airLine(v) })));
+      if (v.from) facts.prepend(el('div', { className: 'flying' }, el('dt', { textContent: 'Décollage' }), el('dd', { textContent: v.from })));
+      facts.prepend(el('div', { className: 'flying' }, el('dt', { textContent: 'Statut' }), el('dd', { textContent: airLine(v) + (v.lost ? '. Hors couverture : le vol est supposé en cours tant qu’il n’est pas vu posé.' : '') })));
   });
   movesOf(p).then(moves => {
     if (!$('sheet').open || $('stitle').textContent !== p.reg) return;

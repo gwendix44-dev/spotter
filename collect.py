@@ -106,7 +106,7 @@ class World:
     """Aéroports de la zone (avec pistes), noms de tous les aéroports, trajets et compagnies."""
 
     def __init__(self):
-        self.names, self.airports, self.grid = {}, {}, {}
+        self.names, self.airports, self.grid, self.everywhere = {}, {}, {}, []
         kinds = {"large_airport": "L", "medium_airport": "M", "small_airport": "S"}
         for r in csv.DictReader(ref("airports.csv")):
             code = r["ident"]
@@ -114,6 +114,8 @@ class World:
                 continue
             lat, lon = num(r["latitude_deg"]), num(r["longitude_deg"])
             self.names[code] = (r["name"], r["municipality"], r["iata_code"], r["iso_country"])
+            if lat is not None:
+                self.everywhere.append((code, lat, num(r["longitude_deg"]), r["type"]))
             if lat is None or not any(km(lat, lon, la, lo) < RADIUS * 1.852 + 40 for _, la, lo in ZONES):
                 continue
             self.airports[code] = {"code": code, "typ": kinds[r["type"]], "lat": lat, "lon": lon,
@@ -145,6 +147,17 @@ class World:
                     d = km(lat, lon, a["lat"], a["lon"])
                     if d <= limit_km:
                         yield a, d
+
+    def nearest(self, lat, lon, limit_km):
+        """Aéroport le plus proche dans le monde entier (les petits terrains seulement tout près)."""
+        best = None
+        for code, la, lo, typ in self.everywhere:
+            if abs(la - lat) > 1 or lo is None:
+                continue
+            d = km(lat, lon, la, lo) * (1 if typ != "small_airport" else 3)
+            if d <= limit_km and (best is None or d < best[0]):
+                best = (d, code)
+        return best[1] if best else None
 
     def ground(self, lat, lon):
         best = min(((d / GROUND_KM[a["typ"]], a) for a, d in self.near(lat, lon, 5) if d <= GROUND_KM[a["typ"]]),
