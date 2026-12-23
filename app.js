@@ -22,7 +22,7 @@ const store = {
 
 let planes = store.get(KEY, null);
 if (!Array.isArray(planes)) planes = demo ? demo.saved : [];
-let cat = '', sorting = false, mode = 'mil', pass = 0;
+let cat = '', query = '', sorting = false, mode = 'mil', pass = 0;
 const CATEGORIES = { gov: 'Govjet', mil: 'Militaire', biz: 'Bizjet', civ: 'Civil', cargo: 'Cargo', other: 'Autre' };
 const shardCache = new Map(); // vols récents, par début de code transpondeur
 const liveCache = new Map();  // avions en vol au dernier relevé, idem
@@ -276,7 +276,11 @@ function renderPlanes() {
   $('cats').replaceChildren(chip('', 'Tous', inList.length), chip('air', 'En vol', air, ' air'), ...used.map(([k, n]) => chip(k, n, inList.filter(p => p.cat === k).length)),
     ...(used.length && unclassified ? [chip('none', 'Non classés', unclassified)] : []));
   $('cats').hidden = !inList.length;
-  const shown = inList.filter(p => !cat || (cat === 'air' ? flying.get(p.reg) : cat === 'none' ? !CATEGORIES[p.cat] : p.cat === cat));
+  // Recherche : immatriculation sans tiret ni casse (« a7hhh » trouve A7-HHH), ou nom de catégorie.
+  const q = query.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  $('findbar').hidden = inList.length < 2;
+  const shown = inList.filter(p => (!cat || (cat === 'air' ? flying.get(p.reg) : cat === 'none' ? !CATEGORIES[p.cat] : p.cat === cat))
+    && (!q || p.reg.toUpperCase().replace(/[^A-Z0-9]/g, '').includes(q) || (CATEGORIES[p.cat] || '').toUpperCase().includes(q)));
   $('sort').setAttribute('aria-pressed', sorting);
   $('sort').hidden = inList.length < 2;
   if (sorting) {
@@ -309,7 +313,8 @@ function renderPlanes() {
         el('button', { className: 'chip', textContent: 'Radar', onclick: () => { view('radar'); locate(p.reg, p.hex); } })));
   });
   if (!shown.length) items.push(planes.length
-    ? empty(cat === 'air' ? 'Aucun avion en vol' : 'Aucun avion dans cette catégorie', cat === 'air' ? 'Aucun de tes avions n’a été vu en vol au dernier relevé.' : 'Change de filtre pour voir les autres.')
+    ? q ? empty('Aucun avion trouvé', 'Aucune immatriculation de ta liste ne contient « ' + query + ' »' + (cat ? ' avec ce filtre' : '') + '.')
+    : empty(cat === 'air' ? 'Aucun avion en vol' : 'Aucun avion dans cette catégorie', cat === 'air' ? 'Aucun de tes avions n’a été vu en vol au dernier relevé.' : 'Change de filtre pour voir les autres.')
     : empty('Aucun avion', 'Ajoute une immatriculation pour suivre ses vols et le voir sur le radar.', el('button', { className: 'primary', textContent: 'Ajouter un avion', onclick: addSheet })));
   if (planes.length) items.push(el('li', { className: 'export' }, el('button', { className: 'secondary', textContent: 'Envoyer ma liste au robot', onclick: copyList })));
   $('list').replaceChildren(...items);
@@ -431,6 +436,8 @@ function view(name) {
 all('nav button').forEach(b => b.onclick = () => view(b.dataset.view));
 all('[data-mode]').forEach(b => b.onclick = () => b.dataset.mode === 'mine' ? mine() : radar(b.dataset.mode));
 all('[data-open="add"]').forEach(b => b.onclick = addSheet);
+let typingFind;
+$('find').oninput = () => { clearTimeout(typingFind); typingFind = setTimeout(() => { query = $('find').value.trim(); renderPlanes(); }, 120); };
 $('sort').onclick = () => { sorting = !sorting; renderPlanes(); };
 
 renderPlanes();
