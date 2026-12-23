@@ -187,7 +187,7 @@ def message(reg, ac, kind, near, world, seen, now, mem=None):
         # Décollage hors de la zone relevée : il est très probablement reparti d'où il s'était posé.
         line = ("Aéroport de décollage", place(world, landed_at(ac["hex"])) + ", d'après son dernier atterrissage relevé")
     else:
-        line = ("Aéroport de décollage", "non relevé (hors zone suivie)")
+        line = ("Aéroport de décollage", "inconnu (décollage non capté)")
     when = took_off[2] if kind == "vol" and took_off and now - took_off[2] < 3 * 3600 else \
         mem["since"] if kind == "vol" and mem and mem.get("since") else now
     hour = time.strftime("%H:%M", time.localtime(when))
