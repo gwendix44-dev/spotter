@@ -218,3 +218,6 @@ textarea.field{padding:10px 14px}
 
 #findbar{padding-bottom:0}
 @media (min-width:860px){#planes #findbar{padding-inline:max(24px,calc((100% - 980px)/2))}}
+
+.landbox:empty { display: none; }
+.landbox { display: grid; gap: 10px; margin: 4px 0 8px; }

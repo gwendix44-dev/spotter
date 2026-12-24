@@ -178,9 +178,13 @@ async function liveOf(p) {
   // Signal de moins de 20 min, ou vol que le robot juge toujours en cours malgré un trou de couverture
   // (vérifié il y a moins de 25 min, pour ne pas afficher « en vol » si le robot s'arrête).
   const now = Date.now() / 1000, fresh = now - v[0] < 20 * 60, kept = v[3] && now - v[3] < 25 * 60;
+  if (p.landed && v[0] <= p.landed.t) return null;   // marqué « s'est posé » à la main, sans signal depuis
   return fresh || kept ? { t: v[0], alt: v[1], call: v[2], lost: !fresh, from: v[4] || '' } : null;
 }
 const level = ft => ft >= 10000 ? 'FL' + String(Math.round(ft / 100)).padStart(3, '0') : Math.round(ft / 100) * 100 + ' ft';
+const clock = t => new Date(t * 1000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+const landedLine = p => p.landed && Date.now() / 1000 - p.landed.t < 24 * 3600
+  ? 'Posé' + (p.landed.apt ? ' à ' + p.landed.apt : '') + ', signalé à ' + clock(p.landed.t) : null;
 const airLine = v => 'En vol' + (v.call ? ', ' + v.call : '') + (v.alt != null ? ', ' + level(v.alt) : '') + (v.lost ? ', dernier signal ' : ', vu ') + ago(v.t);
 
 // Associe chaque décollage à l'atterrissage qui suit : un vol = départ et arrivée, l'un des deux pouvant manquer.
@@ -234,7 +238,21 @@ function planeSheet(p) {
     mini.replaceChildren(el('iframe', { title: 'Radar ADS-B Exchange, ' + p.reg, loading: 'lazy', sandbox: 'allow-scripts allow-same-origin allow-popups',
       src: 'https://globe.adsbexchange.com/?icao=' + h + '&showTrace=' + new Date().toISOString().slice(0, 10) }));
   });
-  open(p.reg, shot(p.reg), facts,
+  // « S'est posé » à la main : quand les sources gratuites n'ont pas capté l'atterrissage.
+  const landBox = el('div', { className: 'landbox' });
+  const landForm = () => {
+    const apt = el('input', { className: 'field', placeholder: 'Aéroport (facultatif), ex. Marrakech ou GMMX', maxLength: 40, 'aria-label': 'Aéroport d’arrivée de ' + p.reg });
+    landBox.replaceChildren(el('p', { className: 'group', textContent: 'Où s’est-il posé ?' }), apt,
+      el('div', { className: 'two' },
+        el('button', { className: 'primary', textContent: 'Confirmer', onclick: () => {
+          p.landed = { t: Math.round(Date.now() / 1000), apt: apt.value.trim() }; store.set(KEY, planes);
+          flying.delete(p.reg); renderPlanes(); planeSheet(p); toast(p.reg + ' n’est plus « En vol »');
+        } }),
+        el('button', { className: 'secondary', textContent: 'Annuler', onclick: () => landBox.replaceChildren(landButton()) })));
+    apt.focus();
+  };
+  const landButton = () => el('button', { className: 'secondary wide', textContent: 'S’est posé', onclick: landForm });
+  open(p.reg, shot(p.reg), facts, landBox,
     el('h3', { className: 'section', textContent: 'Sur le radar ADS-B Exchange' }), mini,
     el('p', { className: 'help', textContent: 'Historique du jour de l’avion, avec sa position s’il vole en ce moment.' }),
     el('button', { className: 'secondary wide', textContent: 'Changer la catégorie', onclick: () => pickCategory(p, () => planeSheet(p)) }),
@@ -247,9 +265,14 @@ function planeSheet(p) {
     el('a', { className: 'link', textContent: 'Fiche Planespotters', target: '_blank', rel: 'noopener', href: 'https://www.planespotters.net/search?q=' + encodeURIComponent(p.reg) }),
     el('button', { className: 'link danger', textContent: 'Retirer de mes avions', onclick: () => { close(); remove(p.reg); } }));
   liveOf(p).then(v => {
-    if (v && $('sheet').open && $('stitle').textContent === p.reg)
+    if (!$('sheet').open || $('stitle').textContent !== p.reg) return;
+    if (v) {
       if (v.from) facts.prepend(el('div', { className: 'flying' }, el('dt', { textContent: 'Décollage' }), el('dd', { textContent: v.from })));
-      facts.prepend(el('div', { className: 'flying' }, el('dt', { textContent: 'Statut' }), el('dd', { textContent: airLine(v) + (v.lost ? '. Hors couverture : le vol est supposé en cours tant qu’il n’est pas vu posé.' : '') })));
+      facts.prepend(el('div', { className: 'flying' }, el('dt', { textContent: 'Statut' }), el('dd', { textContent: airLine(v) + (v.lost ? '. Hors couverture : supposé en vol jusqu’à 1 h sans signal.' : '') })));
+      landBox.replaceChildren(landButton());
+    } else if (landedLine(p)) {
+      facts.prepend(el('div', {}, el('dt', { textContent: 'Statut' }), el('dd', { textContent: landedLine(p) })));
+    }
   });
   movesOf(p).then(moves => {
     if (!$('sheet').open || $('stitle').textContent !== p.reg) return;
@@ -307,8 +330,8 @@ function renderPlanes() {
   }
   const items = shown.map(p => {
     const v = flying.get(p.reg);
-    const sub = el('span', { className: 'sub', textContent: v ? airLine(v) : 'Recherche du dernier vol…' });
-    if (!v) movesOf(p).then(m => { sub.textContent = lastLine(m); store.set(KEY, planes); });
+    const sub = el('span', { className: 'sub', textContent: v ? airLine(v) : landedLine(p) || 'Recherche du dernier vol…' });
+    if (!v && !landedLine(p)) movesOf(p).then(m => { sub.textContent = lastLine(m); store.set(KEY, planes); });
     return el('li', { className: 'card' + (v ? ' air' : '') }, shot(p.reg),
       v ? el('span', { className: 'badge', textContent: 'En vol' }) : null,
       el('button', { className: 'open', onclick: () => planeSheet(p) },

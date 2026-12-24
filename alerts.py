@@ -1,6 +1,6 @@
 """Alertes : lit la liste dans un dépôt privé, cherche les avions (adsb.lol), ouvre une issue par alerte.
 Le dépôt public ne doit rien afficher de la liste : aucune immat ni code dans les messages du journal."""
-import base64, json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+import base64, json, math, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 import collect, push
 
 GAP = 90 * 60     # ancienne mémoire (sans altitude) : au-delà, le prochain signal compte comme un nouveau vol
@@ -31,14 +31,85 @@ def endurance(typ):
     if typ.startswith(LONG): return 13 * 3600
     return 6 * 3600 if typ else 10 * 3600
 
-def ongoing(mem, now):
-    """Le vol est-il toujours en cours ? Oui tant que l'avion n'a pas été vu sous 1 000 ft au-dessus du sol
-    en descente puis disparu du radar (ou vu au sol) : un trou de couverture ne le fait pas « atterrir »."""
+CRUISE_GAP = 3600   # perdu en croisière au-dessus d'un trou de couverture : 1 h au plus (« s'est posé » à la main sinon)
+
+_COVER = None
+def coverage():
+    """Cases de 1° où adsb.lol capte bien les avions au-dessus du FL200 (cartes de chaleur de la veille,
+    24 instantanés répartis sur la journée). Recalculée une fois par jour, gardée dans le cache."""
+    global _COVER
+    if _COVER is not None: return _COVER
+    _COVER = set()
+    day = time.strftime("%Y/%m/%d", time.gmtime(time.time() - 86400))
+    path = os.path.join(collect.REF, "couverture-" + day.replace("/", "") + ".json")
+    try:
+        if os.path.exists(path):
+            _COVER = {tuple(c) for c in json.load(open(path))}
+            return _COVER
+        import gzip, urllib.request
+        import numpy as np
+        cnt, n = np.zeros((180, 360), np.int32), 0
+        for f in ("04", "16", "28", "40"):
+            req = urllib.request.Request(f"https://adsb.lol/globe_history/{day}/heatmap/{f}.bin.ttf", headers=collect.UA)
+            with urllib.request.urlopen(req, timeout=120) as r:
+                raw = r.read()
+            if raw[:2] == b"\x1f\x8b": raw = gzip.decompress(raw)
+            a = np.frombuffer(raw[: len(raw) // 16 * 16], dtype="<i4").reshape(-1, 4)
+            magic = np.where(a[:, 0] == 0x0e7f7c9d)[0]
+            for k in range(0, len(magic), 30):
+                sl = a[magic[k] + 1: magic[k + 1] if k + 1 < len(magic) else len(a)]
+                alt = (sl[:, 3] & 0xFFFF).astype(np.int32); alt[alt >= 32768] -= 65536
+                sl = sl[(alt >= 800) & (alt != -123)]          # FL200 et plus (altitude en pas de 25 ft)
+                la = np.floor(sl[:, 1] / 1e6).astype(int) + 90; lo = np.floor(sl[:, 2] / 1e6).astype(int) + 180
+                ok = (la >= 0) & (la < 180) & (lo >= 0) & (lo < 360)
+                m = np.zeros((180, 360), bool); m[la[ok], lo[ok]] = True
+                cnt += m; n += 1
+        good = np.argwhere(cnt >= max(1, n * 0.4))
+        _COVER = {(int(i) - 90, int(j) - 180) for i, j in good}
+        os.makedirs(collect.REF, exist_ok=True)
+        json.dump(sorted(_COVER), open(path, "w"))
+        print("carte de couverture :", len(_COVER), "cases bien couvertes", file=sys.stderr)
+    except Exception as e:
+        print("carte de couverture indisponible :", type(e).__name__, e, file=sys.stderr)
+    return _COVER
+
+def should_see(mem, now):
+    """L'avion, perdu en croisière, aurait-il dû être revu ? On prolonge sa route (cap, vitesse) : s'il
+    traverse depuis 15 min une zone bien couverte sans y être capté, il n'est plus en croisière."""
+    quiet = now - mem["air"]
+    if quiet < 20 * 60 or mem.get("trk") is None or not mem.get("pos"): return False
+    cover = coverage()
+    if not cover: return False
+    gs = min(max(mem.get("gs") or 450, 250), 600) * 1.852 / 3600          # km/s
+    lat, lon = mem["pos"]; trk = math.radians(mem["trk"]); inside = 0
+    for step in range(5 * 60, min(quiet, 4 * 3600) + 1, 5 * 60):
+        d = gs * step
+        la = lat + d * math.cos(trk) / 111.2
+        lo = lon + d * math.sin(trk) / (111.2 * max(0.2, math.cos(math.radians(la))))
+        inside = inside + 1 if (math.floor(la), math.floor((lo + 180) % 360 - 180)) in cover else 0
+        if inside >= 3 and step >= 15 * 60: return True
+    return False
+
+def landed(mem, now):
+    """L'avion s'est-il posé, d'après ses derniers signaux ? (vu au sol : la mémoire est remise à zéro ailleurs)"""
     last = mem.get("air")
-    if not last: return False
-    if "alt" not in mem: return now - last <= GAP   # ancienne mémoire
-    if mem.get("low") and now - last > 120: return False  # vu bas en descente, puis plus rien : posé
-    return True
+    if not last: return True
+    quiet = now - last
+    if "alt" not in mem: return quiet > GAP                                  # ancienne mémoire
+    if mem.get("low_since") and last - mem["low_since"] >= 30 * 60: return True  # 30 min sous 500 ft
+    if mem.get("low") and quiet > 120: return True       # vu sous 1 000 ft en descente, puis disparu
+    if mem.get("desc") and quiet > 30 * 60: return True  # perdu en descente sous le FL200 : posé depuis
+    if quiet > FRESH and mem["alt"] >= 10000 and should_see(mem, now): return True
+    return False
+
+def ongoing(mem, now):
+    """Affiché « En vol » ? En croisière, un trou de couverture ne le fait pas disparaître ; en descente,
+    ou si sa route passe par une zone bien couverte où il n'est pas revu, il est considéré posé."""
+    if landed(mem, now): return False
+    last = mem["air"]; quiet = now - last
+    if quiet <= FRESH: return True
+    if mem.get("alt", 0) < 10000: return quiet <= 45 * 60   # perdu bas sans descente nette
+    return quiet <= CRUISE_GAP and now - mem.get("since", last) <= endurance(mem.get("type"))
 
 _ELEV = None
 def ground_height(lat, lon):
@@ -146,11 +217,18 @@ def decide(reg, ac, mem, now):
     rate = ac.get("baro_rate", ac.get("geom_rate"))
     rate = int(rate) if isinstance(rate, (int, float)) else None
     quiet = t - mem.get("air", t)
-    # Nouveau vol : le précédent s'est terminé, ou l'avion réapparaît en montée après une longue absence
-    # (décollage d'un aéroport non couvert), ou bien après une durée impossible pour un seul vol.
-    new_flight = (not ongoing(mem, now)
-                  or (quiet > 2 * 3600 and alt < 15000 and (rate or 0) >= 500)
-                  or (quiet > 3600 and t - mem.get("since", t) > endurance(mem.get("type"))))
+    since = mem.get("since", mem.get("air", t))
+    if not mem.get("air"):
+        new_flight = True
+    elif mem.get("low") or (mem.get("low_since") and mem["air"] - mem["low_since"] >= 30 * 60):
+        new_flight = landed(mem, t)   # vu se poser : le prochain signal est un nouveau vol
+    elif landed(mem, t):
+        # Supposé posé sans l'avoir vu (descente ou route perdues) mais revu en croisière : même vol.
+        new_flight = not (alt > 15000 and quiet < 6 * 3600 and (rate or 0) < 500)
+    elif quiet > 2 * 3600 and alt < 15000 and (rate or 0) >= 500:
+        new_flight = True   # réapparaît en montée après une longue absence : décollage non capté
+    else:
+        new_flight = quiet > 3600 and t - since > endurance(mem.get("type"))
     if new_flight:
         gnd = mem.get("gnd")
         mem.clear()
@@ -163,7 +241,10 @@ def decide(reg, ac, mem, now):
         if was is None: was = here  # mémoire d'avant cette alerte : pas de fausse « entrée »
     height = (ac["alt_geom"] if isinstance(ac.get("alt_geom"), (int, float)) else alt) - (ground_height(ac["lat"], ac["lon"]) if alt < 20000 else 0)
     down = (rate is not None and rate < 0) or (rate is None and alt < mem.get("alt", alt))
-    mem.update(air=t, alt=int(alt), rate=rate or 0, fr=here, low=height < 1000 and down,
+    if height < 500: mem.setdefault("low_since", t)
+    else: mem.pop("low_since", None)
+    mem.update(pos=[round(ac["lat"], 3), round(ac["lon"], 3)], trk=ac.get("track"), gs=ac.get("gs"))
+    mem.update(air=t, alt=int(alt), rate=rate or 0, fr=here, low=height < 1000 and down, desc=alt < 20000 and down and (rate is None or rate <= -300),
                call=(ac.get("flight") or "").strip() or mem.get("call", ""), type=ac.get("t") or mem.get("type", ""))
     if new_flight:
         return [("vol", None)]
