@@ -148,6 +148,12 @@ class World:
                     if d <= limit_km:
                         yield a, d
 
+    def coord(self, code):
+        """Position d'un aéroport (code OACI), partout dans le monde."""
+        if not hasattr(self, "_coords"):
+            self._coords = {c: (la, lo) for c, la, lo, _ in self.everywhere if lo is not None}
+        return self._coords.get(code)
+
     def nearest(self, lat, lon, limit_km):
         """Aéroport le plus proche dans le monde entier (les petits terrains seulement tout près)."""
         best = None

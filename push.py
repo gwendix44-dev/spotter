@@ -5,7 +5,7 @@
 - Chaque appareil abonné envoie son abonnement depuis l'appli, sous forme d'un fichier
   abonnements/*.json validé sur GitHub. Un abonnement expiré est supprimé automatiquement.
 """
-import base64, json, os, sys
+import base64, hashlib, json, os, sys
 import collect
 
 SUB = "mailto:gwendix44-dev@users.noreply.github.com"  # contact exigé par les services de notification (adresse anonyme GitHub)
@@ -32,6 +32,18 @@ def keys(gh, read):
         with open(os.path.join(collect.OUT, "vapid.json"), "w") as f:
             json.dump({"public": k["public"]}, f)
     return k
+
+
+def tag(endpoint):
+    """Empreinte courte d'un abonnement : l'appli vérifie qu'elle y figure sans que l'adresse soit publiée."""
+    return hashlib.sha256(endpoint.encode()).hexdigest()[:16]
+
+
+def publish(k, subs):
+    """data/vapid.json : clé publique et empreintes des appareils abonnés."""
+    if os.path.isdir(collect.OUT):
+        with open(os.path.join(collect.OUT, "vapid.json"), "w") as f:
+            json.dump({"public": k["public"], "abonnes": [tag(s["endpoint"]) for _, _, s in subs]}, f)
 
 
 def subscriptions(gh, read):

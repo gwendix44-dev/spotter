@@ -33,63 +33,6 @@ def endurance(typ):
 
 CRUISE_GAP = 3600   # perdu en croisière au-dessus d'un trou de couverture : 1 h au plus (« s'est posé » à la main sinon)
 
-_COVER = None
-def coverage():
-    """Cases de 1° où adsb.lol capte bien les avions au-dessus du FL200 (cartes de chaleur de la veille,
-    24 instantanés répartis sur la journée). Recalculée une fois par jour, gardée dans le cache."""
-    global _COVER
-    if _COVER is not None: return _COVER
-    _COVER = set()
-    day = time.strftime("%Y/%m/%d", time.gmtime(time.time() - 86400))
-    path = os.path.join(collect.REF, "couverture-" + day.replace("/", "") + ".json")
-    try:
-        if os.path.exists(path):
-            _COVER = {tuple(c) for c in json.load(open(path))}
-            return _COVER
-        import gzip, urllib.request
-        import numpy as np
-        cnt, n = np.zeros((180, 360), np.int32), 0
-        for f in ("04", "16", "28", "40"):
-            req = urllib.request.Request(f"https://adsb.lol/globe_history/{day}/heatmap/{f}.bin.ttf", headers=collect.UA)
-            with urllib.request.urlopen(req, timeout=120) as r:
-                raw = r.read()
-            if raw[:2] == b"\x1f\x8b": raw = gzip.decompress(raw)
-            a = np.frombuffer(raw[: len(raw) // 16 * 16], dtype="<i4").reshape(-1, 4)
-            magic = np.where(a[:, 0] == 0x0e7f7c9d)[0]
-            for k in range(0, len(magic), 30):
-                sl = a[magic[k] + 1: magic[k + 1] if k + 1 < len(magic) else len(a)]
-                alt = (sl[:, 3] & 0xFFFF).astype(np.int32); alt[alt >= 32768] -= 65536
-                sl = sl[(alt >= 800) & (alt != -123)]          # FL200 et plus (altitude en pas de 25 ft)
-                la = np.floor(sl[:, 1] / 1e6).astype(int) + 90; lo = np.floor(sl[:, 2] / 1e6).astype(int) + 180
-                ok = (la >= 0) & (la < 180) & (lo >= 0) & (lo < 360)
-                m = np.zeros((180, 360), bool); m[la[ok], lo[ok]] = True
-                cnt += m; n += 1
-        good = np.argwhere(cnt >= max(1, n * 0.4))
-        _COVER = {(int(i) - 90, int(j) - 180) for i, j in good}
-        os.makedirs(collect.REF, exist_ok=True)
-        json.dump(sorted(_COVER), open(path, "w"))
-        print("carte de couverture :", len(_COVER), "cases bien couvertes", file=sys.stderr)
-    except Exception as e:
-        print("carte de couverture indisponible :", type(e).__name__, e, file=sys.stderr)
-    return _COVER
-
-def should_see(mem, now):
-    """L'avion, perdu en croisière, aurait-il dû être revu ? On prolonge sa route (cap, vitesse) : s'il
-    traverse depuis 15 min une zone bien couverte sans y être capté, il n'est plus en croisière."""
-    quiet = now - mem["air"]
-    if quiet < 20 * 60 or mem.get("trk") is None or not mem.get("pos"): return False
-    cover = coverage()
-    if not cover: return False
-    gs = min(max(mem.get("gs") or 450, 250), 600) * 1.852 / 3600          # km/s
-    lat, lon = mem["pos"]; trk = math.radians(mem["trk"]); inside = 0
-    for step in range(5 * 60, min(quiet, 4 * 3600) + 1, 5 * 60):
-        d = gs * step
-        la = lat + d * math.cos(trk) / 111.2
-        lo = lon + d * math.sin(trk) / (111.2 * max(0.2, math.cos(math.radians(la))))
-        inside = inside + 1 if (math.floor(la), math.floor((lo + 180) % 360 - 180)) in cover else 0
-        if inside >= 3 and step >= 15 * 60: return True
-    return False
-
 def landed(mem, now):
     """L'avion s'est-il posé, d'après ses derniers signaux ? (vu au sol : la mémoire est remise à zéro ailleurs)"""
     last = mem.get("air")
@@ -99,12 +42,11 @@ def landed(mem, now):
     if mem.get("low_since") and last - mem["low_since"] >= 30 * 60: return True  # 30 min sous 500 ft
     if mem.get("low") and quiet > 120: return True       # vu sous 1 000 ft en descente, puis disparu
     if mem.get("desc") and quiet > 30 * 60: return True  # perdu en descente sous le FL200 : posé depuis
-    if quiet > FRESH and mem["alt"] >= 10000 and should_see(mem, now): return True
     return False
 
 def ongoing(mem, now):
-    """Affiché « En vol » ? En croisière, un trou de couverture ne le fait pas disparaître ; en descente,
-    ou si sa route passe par une zone bien couverte où il n'est pas revu, il est considéré posé."""
+    """Affiché « En vol » ? En croisière, un trou de couverture ne le fait pas disparaître (1 h au plus) ;
+    en descente, il est considéré posé plus vite (voir landed)."""
     if landed(mem, now): return False
     last = mem["air"]; quiet = now - last
     if quiet <= FRESH: return True
@@ -274,6 +216,8 @@ def message(reg, ac, kind, near, world, seen, now, mem=None):
     if not company:
         company = "Vol privé" if call.replace("-", "") == reg.replace("-", "") else "Militaire" if flags & 1 else "Non identifiée"
     route = world.routes.get(call) if world else None
+    if route and not route_fits(world, route, mem or {}, ac):
+        route = None   # base de routes fausse pour ce vol (indicatif réutilisé, vol spécial…)
     last = seen.get(reg)
     took_off = last if last and last[1] == "d" and now - last[2] < 12 * 3600 else None
     if route:
@@ -297,6 +241,25 @@ def message(reg, ac, kind, near, world, seen, now, mem=None):
     title = " · ".join([("🇫🇷 " if kind == "france" else "✈️ ") + reg, ac.get("t") or "type inconnu", company, line[1].split(",")[0], hour])
     body = "\n".join([f"Immat : {reg}", f"Appareil : {ac.get('t') or 'inconnu'}", f"Compagnie : {company}", f"{line[0]} : {line[1]}", f"Heure : {hour}"])
     return title, body
+
+def route_fits(world, route, mem, ac):
+    """La liaison donnée par l'indicatif colle-t-elle avec ce qu'on a vu de l'avion ?"""
+    pts = [world.coord(c) for c in route]
+    if None in pts: return False
+    if mem.get("from"): return mem["from"] == route[0]           # décollage observé : il doit correspondre
+    p0 = mem.get("pos0")
+    if p0 and p0[2] < 10000: return collect.km(p0[0], p0[1], *pts[0]) < 100
+    # Sinon, l'avion doit se trouver à moins de 400 km de la route (arc de grand cercle, échantillonné).
+    def arc(a, b, n=60):
+        (la1, lo1), (la2, lo2) = [(math.radians(x), math.radians(y)) for x, y in (a, b)]
+        v1 = (math.cos(la1) * math.cos(lo1), math.cos(la1) * math.sin(lo1), math.sin(la1))
+        v2 = (math.cos(la2) * math.cos(lo2), math.cos(la2) * math.sin(lo2), math.sin(la2))
+        w = math.acos(max(-1, min(1, sum(x * y for x, y in zip(v1, v2))))) or 1e-9
+        for i in range(n + 1):
+            f = i / n; k1, k2 = math.sin((1 - f) * w) / math.sin(w), math.sin(f * w) / math.sin(w)
+            x, y, z = (k1 * p + k2 * q for p, q in zip(v1, v2))
+            yield math.degrees(math.atan2(z, math.hypot(x, y))), math.degrees(math.atan2(y, x))
+    return min(collect.km(ac["lat"], ac["lon"], la, lo) for a, b in zip(pts, pts[1:]) for la, lo in arc(a, b)) < 400
 
 def landed_at(hexid):
     """Dernier aéroport où l'avion s'est posé, d'après les vols d'hier et d'aujourd'hui publiés par le relevé."""
@@ -385,6 +348,13 @@ def main():
                     pushed += push.send(gh, subs, vapid, title, body.replace("\n", " · ").replace(f"Immat : {reg} · ", ""), reg)
                 except Exception as e:
                     print("notifications non envoyées :", type(e).__name__, file=sys.stderr)
+    if vapid:
+        try:
+            if subs is None:
+                subs = push.subscriptions(gh, read)
+            push.publish(vapid, subs)
+        except Exception as e:
+            print("abonnés non publiés :", type(e).__name__, file=sys.stderr)
     # Avions de la liste en vol, y compris ceux dont le signal est perdu (trou de couverture) : l'appli les
     # affiche « en vol » tant que le vol est plausible. Champs : dernier signal, altitude, indicatif, vérifié à, départ.
     if os.path.isdir(os.path.join(collect.OUT, "live")):

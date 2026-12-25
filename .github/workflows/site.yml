@@ -43,7 +43,7 @@ jobs:
           restore-keys: j1-
       - uses: actions/configure-pages@v5
         id: pages
-      - run: pip install --quiet --disable-pip-version-check pywebpush numpy
+      - run: pip install --quiet --disable-pip-version-check pywebpush
       - run: python3 collect.py
         env:
           PAGES_URL: ${{ steps.pages.outputs.base_url }}

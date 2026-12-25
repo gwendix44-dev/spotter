@@ -221,3 +221,5 @@ textarea.field{padding:10px 14px}
 
 .landbox:empty { display: none; }
 .landbox { display: grid; gap: 10px; margin: 4px 0 8px; }
+
+button.alarm { background: #b42318; color: #fff; border: 2px solid #b42318; border-radius: 14px; padding: 14px 18px; font: inherit; font-weight: 600; cursor: pointer; }

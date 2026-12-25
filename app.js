@@ -369,22 +369,46 @@ async function enablePush() {
   let sub;
   try {
     const reg = await navigator.serviceWorker.ready;
+    // Toujours un abonnement neuf : l'ancien a pu être coupé par Chrome sans que l'appareil le sache.
     sub = await reg.pushManager.getSubscription();
-    if (sub && store.get('spotter.pushkey', '') !== vapid.public) { await sub.unsubscribe(); sub = null; }
-    sub = sub || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key64(vapid.public) });
+    if (sub) await sub.unsubscribe();
+    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key64(vapid.public) });
   } catch (e) { toast('Abonnement impossible : ' + e.message); return; }
   store.set('spotter.pushkey', vapid.public);
   store.set('spotter.push', sub.endpoint);
+  store.set('spotter.pushsent', Date.now());
   const name = 'abonnements/' + new Date().toISOString().replace(/[-:]/g, '').slice(0, 13) + '-' + Math.random().toString(36).slice(2, 6) + '.json';
   const url = 'https://github.com/' + REPO + '/new/main?filename=' + encodeURIComponent(name) + '&value=' + encodeURIComponent(JSON.stringify(sub.toJSON(), null, 2));
   open('Dernière étape',
     el('p', { className: 'prose', textContent: 'Notifications autorisées sur cet appareil. GitHub va s’ouvrir avec ton abonnement déjà rempli : appuie deux fois sur « Commit changes ». Le robot t’enverra ensuite une notification à chaque décollage d’un de tes avions et dès qu’il entre au-dessus de la France.' }),
     el('a', { className: 'primary wide', href: url, target: '_blank', rel: 'noopener', textContent: 'Ouvrir GitHub', onclick: () => { close(); renderPlanes(); } }));
 }
+// État réel des notifications : le robot publie les empreintes des appareils abonnés ; si celui-ci n'y
+// figure plus (abonnement coupé par Chrome), l'appli le signale au lieu d'afficher « activées ».
+let pushWarned = false;
+async function pushCheck() {
+  if (Notification.permission !== 'granted') return 'off';
+  const sub = await navigator.serviceWorker.ready.then(r => r.pushManager.getSubscription()).catch(() => null);
+  if (!sub) return store.get('spotter.push', '') ? 'lost' : 'off';
+  const vapid = await getJSON('data/vapid.json?' + Date.now()).catch(() => null);
+  if (!vapid?.abonnes) return 'on';   // ancienne version du robot : pas de vérification possible
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sub.endpoint));
+  const tag = [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+  if (vapid.abonnes.includes(tag)) return 'on';
+  return Date.now() - store.get('spotter.pushsent', 0) < 40 * 60 * 1000 ? 'pending' : 'lost';
+}
+const PUSH_TEXT = { on: 'Notifications activées sur cet appareil', off: 'Activer les notifications',
+  pending: 'Notifications en attente (valide le fichier sur GitHub)', lost: 'Notifications coupées : appuie pour les réactiver' };
 function pushState() {
   if (!pushOK()) return null;
-  const on = Notification.permission === 'granted' && store.get('spotter.push', '');
-  return el('button', { className: 'secondary', textContent: on ? 'Notifications activées sur cet appareil' : 'Activer les notifications', onclick: enablePush });
+  const known = store.get('spotter.pushstate', Notification.permission === 'granted' && store.get('spotter.push', '') ? 'on' : 'off');
+  const b = el('button', { className: known === 'lost' ? 'alarm' : 'secondary', textContent: PUSH_TEXT[known], onclick: enablePush });
+  pushCheck().then(st => {
+    store.set('spotter.pushstate', st);
+    b.textContent = PUSH_TEXT[st]; b.className = st === 'lost' ? 'alarm' : 'secondary';
+    if (st === 'lost' && !pushWarned) { pushWarned = true; toast('Notifications coupées sur cet appareil : réactive-les en bas de ta liste'); }
+  }).catch(() => {});
+  return b;
 }
 
 // Envoie la liste au robot : ouvre GitHub sur un nouveau fichier déjà rempli dans le dépôt privé « alertes » ;
