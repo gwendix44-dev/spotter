@@ -110,7 +110,7 @@ main{order:0;flex:1;min-height:0;display:flex;flex-direction:column;width:100%}
 .empty h3{color:var(--ink);font-size:18px;font-weight:600;margin-bottom:4px}
 .empty .primary{margin-top:16px}
 
-nav{order:1;display:grid;grid-template-columns:repeat(2,1fr);background:var(--paper);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);flex:none}
+nav{order:1;display:grid;grid-template-columns:repeat(3,1fr);background:var(--paper);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);flex:none}
 nav .brand{display:none}
 nav button{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 0 9px;font-size:12px;font-weight:600;color:var(--mute)}
 nav button svg{box-sizing:content-box;padding:3px 16px;border-radius:14px}
@@ -223,3 +223,20 @@ textarea.field{padding:10px 14px}
 .landbox { display: grid; gap: 10px; margin: 4px 0 8px; }
 
 button.alarm { background: #b42318; color: #fff; border: 2px solid #b42318; border-radius: 14px; padding: 14px 18px; font: inherit; font-weight: 600; cursor: pointer; }
+
+/* Historique : bande à la couleur de l'événement, résultat de l'envoi de la notification. */
+#hfilter{padding:0 12px 8px;margin:0}
+.hnote{margin:0 12px 6px;padding:10px 12px;border-radius:var(--r);background:#fdecea;color:#8a1c12;font-size:14px;font-weight:500}
+.strip.ev{grid-template-columns:5px 1fr}
+.strip.ev .body{width:100%}
+.strip.k-vol>.edge{background:var(--dep)}
+.strip.k-france>.edge{background:var(--arr)}
+.strip.k-approche>.edge{background:var(--mute)}
+.strip.k-pose>.edge{background:var(--ink)}
+.strip.k-perdu>.edge{background:#c2410c}
+.strip.k-retrouve>.edge{background:var(--air)}
+.strip.ev .sub{white-space:normal}
+.tag.ok{background:#e3f4e8;color:var(--air)}
+.tag.ko{background:#fdecea;color:#b42318}
+.empty{padding:24px 8px;color:var(--mute);text-align:center}
+@media (min-width:860px){#hlist{padding-inline:max(24px,calc((100% - 980px)/2))}#hfilter{padding-inline:max(24px,calc((100% - 980px)/2))}.hnote{margin-inline:max(24px,calc((100% - 980px)/2))}.strip.ev .rest{justify-content:center}}

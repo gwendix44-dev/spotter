@@ -431,7 +431,12 @@ function show(m, q, full) {
   mode = m;
   const url = full || BASE + q;
   if ($('map').getAttribute('src') !== url) $('map').src = url;
-  all('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === m));
+  all('[data-h]').forEach(b => b.onclick = () => {
+  hfilter = b.dataset.h;
+  all('[data-h]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  renderHistory();
+});
+all('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === m));
 }
 // Dernier recours : la base d'avions de tar1090 (celle d'adsb.lol et du radar Planespotters), lue au fil
 // du téléchargement (9 Mo compressés) et seulement pour les immatriculations encore introuvables.
@@ -511,15 +516,78 @@ async function mine() {
 }
 function radar(m) { pass++; note(''); show(m, m === 'mil' ? '&filterDbFlag=military,ladd' : ''); }
 
+/* ---------- Historique ---------- */
+// Publié par le robot sur 30 jours : décollages et entrées en France (avec le résultat de l'envoi de la
+// notification), atterrissages, signaux perdus et retrouvés. Seuls les avions de cette liste sont affichés.
+const KINDS = {
+  vol: ['Décollage', 'alert'], france: ['Entrée en France', 'alert'], approche: ['Approche (ancienne alerte)', 'alert'],
+  pose: ['Atterrissage', 'move'], perdu: ['Signal perdu', 'move'], retrouve: ['Signal retrouvé', 'move'] };
+let hfilter = 'all';
+const dayName = t => {
+  const d = new Date(t * 1000), today = new Date(); today.setHours(0, 0, 0, 0);
+  const diff = Math.round((today - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5);
+  if (diff === 0) return 'Aujourd’hui';
+  if (diff === 1) return 'Hier';
+  const s = d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  return s[0].toUpperCase() + s.slice(1);
+};
+async function renderHistory() {
+  const list = $('hlist');
+  if (!list.children.length) list.replaceChildren(el('li', { className: 'hour', textContent: 'Chargement…' }));
+  await Promise.all(planes.map(hexOf));
+  const byHex = {};
+  planes.forEach(p => { if (p.hex) byHex[p.hex.toLowerCase()] = p; });
+  const packs = await Promise.all([...new Set(Object.keys(byHex).map(h => h.slice(0, 2)))]
+    .map(x => getJSON('data/hist/' + x + '.json').catch(() => null)));
+  const since = Date.now() / 1000 - 30 * 86400, events = [];
+  packs.forEach(pack => Object.entries(pack || {}).forEach(([h, evs]) => {
+    if (byHex[h]) evs.forEach(([t, k, d, n]) => { if (t >= since && KINDS[k]) events.push({ t, k, d, n, p: byHex[h] }); });
+  }));
+  events.sort((a, b) => b.t - a.t);
+  const failed = events.filter(e => KINDS[e.k][1] === 'alert' && /^non envoyée/.test(e.n)).length;
+  $('hnote').textContent = failed ? failed + (failed > 1 ? ' notifications non envoyées' : ' notification non envoyée') + ' sur 30 jours : le détail est sous chaque événement.' : '';
+  $('hnote').hidden = !failed;
+  const shown = events.filter(e => hfilter === 'all' || KINDS[e.k][1] === hfilter);
+  if (!shown.length) {
+    list.replaceChildren(el('li', { className: 'empty', textContent: planes.length ? 'Aucun événement sur 30 jours pour tes avions.' : 'Ajoute des avions pour voir leur historique.' }));
+    return;
+  }
+  const items = []; let day = '';
+  for (const e of shown) {
+    const name = dayName(e.t);
+    if (name !== day) { day = name; items.push(el('li', { className: 'hour', textContent: name })); }
+    const [label, group] = KINDS[e.k];
+    const detail = (e.d || '').replace(/^Aéroport de décollage : /, 'Départ : ').replace(/^Liaison : /, '');
+    const tags = el('div', { className: 'tags' });
+    if (group === 'alert' && e.n) tags.append(el('span', { className: 'tag ' + (/^envoyée/.test(e.n) ? 'ok' : /^non envoyée/.test(e.n) ? 'ko' : ''), textContent: e.n[0].toUpperCase() + e.n.slice(1) }));
+    items.push(el('li', { className: 'strip ev k-' + e.k },
+      el('span', { className: 'edge' }),
+      el('button', { className: 'body', onclick: () => planeSheet(e.p), 'aria-label': e.p.reg + ', ' + label + ', ' + clock(e.t) },
+        el('span', { className: 'time' }, el('b', { textContent: clock(e.t) })),
+        el('span', { className: 'main' },
+          el('span', { className: 'top' }, el('span', { className: 'reg', textContent: e.p.reg }), el('span', { className: 'type', textContent: label })),
+          el('span', { className: 'rest' },
+            detail ? el('span', { className: 'sub' }, el('span', { textContent: detail })) : '',
+            tags.children.length ? tags : '')))));
+  }
+  list.replaceChildren(...items);
+}
+
 /* ---------- Navigation ---------- */
 function view(name) {
-  for (const n of ['radar', 'planes']) $(n).hidden = n !== name;
+  for (const n of ['radar', 'planes', 'history']) $(n).hidden = n !== name;
   all('nav button').forEach(b => b.dataset.view === name ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   if (name === 'radar' && !$('map').getAttribute('src') && mode === 'mil') radar('mil');
   if (name === 'planes') renderPlanes();
+  if (name === 'history') renderHistory();
 }
 
 all('nav button').forEach(b => b.onclick = () => view(b.dataset.view));
+all('[data-h]').forEach(b => b.onclick = () => {
+  hfilter = b.dataset.h;
+  all('[data-h]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  renderHistory();
+});
 all('[data-mode]').forEach(b => b.onclick = () => b.dataset.mode === 'mine' ? mine() : radar(b.dataset.mode));
 all('[data-open="add"]').forEach(b => b.onclick = addSheet);
 let typingFind;

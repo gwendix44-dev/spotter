@@ -150,9 +150,10 @@ def decide(reg, ac, mem, now):
     if ac.get("lat") is None or ac.get("seen_pos", 999) > 120: return []
     t = now - int(ac.get("seen_pos") or 0)
     if alt == "ground":
+        was_flying = bool(mem.get("air")) and ongoing(mem, now)
         mem.clear()
         mem["gnd"] = [round(ac["lat"], 4), round(ac["lon"], 4), t]  # pour retrouver l'aéroport de décollage
-        return []
+        return [("pose", "sol")] if was_flying else []
     if not isinstance(alt, (int, float)):
         return []
     here = in_france(ac["lat"], ac["lon"])
@@ -181,6 +182,7 @@ def decide(reg, ac, mem, now):
         was = mem.get("fr")
         if was is None and mem.get("pos0"): was = in_france(*mem["pos0"][:2])
         if was is None: was = here  # mémoire d'avant cette alerte : pas de fausse « entrée »
+    found_again = not new_flight and mem.pop("lost", False)
     height = (ac["alt_geom"] if isinstance(ac.get("alt_geom"), (int, float)) else alt) - (ground_height(ac["lat"], ac["lon"]) if alt < 20000 else 0)
     down = (rate is not None and rate < 0) or (rate is None and alt < mem.get("alt", alt))
     if height < 500: mem.setdefault("low_since", t)
@@ -188,11 +190,12 @@ def decide(reg, ac, mem, now):
     mem.update(pos=[round(ac["lat"], 3), round(ac["lon"], 3)], trk=ac.get("track"), gs=ac.get("gs"))
     mem.update(air=t, alt=int(alt), rate=rate or 0, fr=here, low=height < 1000 and down, desc=alt < 20000 and down and (rate is None or rate <= -300),
                call=(ac.get("flight") or "").strip() or mem.get("call", ""), type=ac.get("t") or mem.get("type", ""))
+    out = [("retrouve", None)] if found_again else []   # historique seulement
     if new_flight:
-        return [("vol", None)]
+        return out + [("vol", None)]
     if here and not was:
-        return [("france", None)]
-    return []
+        return out + [("france", None)]
+    return out
 
 def departure(world, mem):
     """Aéroport de décollage d'après la dernière position au sol, ou le premier signal en vol s'il était bas."""
@@ -271,6 +274,27 @@ def landed_at(hexid):
     arrivals = [m for m in moves if m.get("k") == "a"]
     return arrivals[-1]["ap"] if arrivals and arrivals[-1] is moves[-1] else ""
 
+HISTORY_DAYS = 30
+
+def near_big(world, lat, lon, limit_km):
+    """Grand ou moyen aéroport le plus proche (pour situer un avion perdu en croisière)."""
+    best = None
+    for code, la, lo, typ in world.everywhere if world else []:
+        if lo is None or typ == "small_airport" or abs(la - lat) > limit_km / 100: continue
+        d = collect.km(lat, lon, la, lo)
+        if d <= limit_km and (best is None or d < best[0]): best = (d, code)
+    return best
+
+def where(world, lat, lon):
+    b = near_big(world, lat, lon, 600)
+    if not b: return f"vers {abs(lat):.1f}°{'N' if lat >= 0 else 'S'} {abs(lon):.1f}°{'E' if lon >= 0 else 'O'}"
+    name = place(world, b[1])
+    de = "d'" if name[:1].upper() in "AEIOUYÉÈÂÎÔH" else "de "
+    return ("près " if b[0] < 40 else f"à {round(b[0], -1):.0f} km ") + de + name
+
+def level(alt):
+    return f"FL{alt // 100:03d}" if alt >= 10000 else f"{alt:,} ft".replace(",", " ")
+
 def load_world():
     try:
         return collect.World()
@@ -321,6 +345,16 @@ def main():
             time.sleep(1.2)
     found = list(best.values())
     before = json.dumps(state, sort_keys=True)
+    # Historique (30 jours) : alertes avec le résultat de l'envoi, atterrissages, signaux perdus et retrouvés.
+    try:
+        raw_h, sha_h = read("historique.json")
+        hist = json.loads(raw_h) if raw_h else []
+    except Exception as e:
+        hist, sha_h = None, None
+        print("historique illisible :", type(e).__name__, file=sys.stderr)
+    added = []
+    def record(reg, t, kind, detail, note=""):
+        added.append({"t": int(t), "r": reg, "h": planes.get(reg) or "", "k": kind, "d": detail, "n": note})
     world, seen = None, {}
     sent = pushed = 0
     for ac in found:
@@ -331,6 +365,13 @@ def main():
         for kind, near in decide(reg, ac, mem, now):
             if world is None:
                 world, seen = load_world(), load_seen()  # chargés seulement s'il y a une alerte
+            if kind == "pose":
+                g = mem["gnd"]; apt = world.nearest(g[0], g[1], 6) if world else None
+                record(reg, g[2], "pose", "Posé à " + place(world, apt) if apt else "Posé (vu au sol)")
+                continue
+            if kind == "retrouve":
+                record(reg, mem["air"], "retrouve", f"Signal retrouvé à {level(mem['alt'])}, {where(world, *mem['pos'])}")
+                continue
             if world and not mem.get("from"):
                 mem["from"] = departure(world, mem)
                 if mem["from"]: mem["fn"] = place(world, mem["from"])
@@ -341,13 +382,58 @@ def main():
                 memory[reg] = old  # on retentera au prochain passage
                 print("alerte non envoyée :", type(e).__name__, file=sys.stderr)
                 continue
+            note = "notifications non configurées"
             if vapid:
                 try:
                     if subs is None:
                         subs = push.subscriptions(gh, read)
-                    pushed += push.send(gh, subs, vapid, title, body.replace("\n", " · ").replace(f"Immat : {reg} · ", ""), reg)
+                    count = len(subs)
+                    ok = push.send(gh, subs, vapid, title, body.replace("\n", " · ").replace(f"Immat : {reg} · ", ""), reg)
+                    pushed += ok
+                    note = (f"envoyée à {ok} appareil" + ("s" if ok > 1 else "")) if ok else \
+                        "non envoyée : abonnement expiré" if len(subs) < count else \
+                        "non envoyée : aucun appareil abonné" if not count else "non envoyée : erreur du service"
                 except Exception as e:
+                    note = "non envoyée : erreur du robot"
                     print("notifications non envoyées :", type(e).__name__, file=sys.stderr)
+            line = next((l for l in body.split("\n") if l.startswith(("Liaison", "Aéroport de décollage"))), "")
+            record(reg, mem.get("since", now) if kind == "vol" else now, kind, line, note)
+    # Fin de vol sans l'avoir vu au sol : posé (descente, sous 500 ft) ou signal perdu en croisière.
+    for reg, m in memory.items():
+        if not m.get("air"): continue
+        shown = ongoing(m, now)
+        if m.get("shown") and not shown:
+            if world is None: world = load_world()
+            alt, pos = m.get("alt", 0), m.get("pos")
+            if landed(m, now):
+                apt = (world.nearest(pos[0], pos[1], 30) if world and pos else None)
+                record(reg, m["air"], "pose", ("Posé, probablement à " + place(world, apt) if apt else "Posé, aéroport non identifié")
+                       + f" (dernier signal à {level(alt)})")
+            else:
+                m["lost"] = True
+                record(reg, m["air"], "perdu", f"Plus de signal à {level(alt)}, {where(world, *pos)}" if pos else f"Plus de signal à {level(alt)}")
+        m["shown"] = shown
+    if hist is not None:
+        limit = now - HISTORY_DAYS * 86400
+        kept = [e for e in hist if e["t"] >= limit]
+        if added or len(kept) != len(hist):
+            hist = sorted(kept + added, key=lambda e: e["t"])
+            try:
+                body = {"message": "historique", "content": base64.b64encode(json.dumps(hist, ensure_ascii=False).encode()).decode()}
+                if sha_h: body["sha"] = sha_h
+                gh("PUT", "/contents/historique.json", body)
+            except Exception as e:
+                print("historique non enregistré :", type(e).__name__, file=sys.stderr)
+        # Publié par paquets de codes (comme le reste), pour que la liste suivie ne soit pas lisible d'un bloc.
+        if os.path.isdir(collect.OUT):
+            packs = {}
+            for e in hist:
+                if e.get("h"):
+                    packs.setdefault(e["h"][:2], {}).setdefault(e["h"], []).append([e["t"], e["k"], e["d"], e.get("n", "")])
+            os.makedirs(os.path.join(collect.OUT, "hist"), exist_ok=True)
+            for prefix, data in packs.items():
+                with open(os.path.join(collect.OUT, "hist", prefix + ".json"), "w") as f:
+                    json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
     if vapid:
         try:
             if subs is None:
