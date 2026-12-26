@@ -240,3 +240,7 @@ button.alarm { background: #b42318; color: #fff; border: 2px solid #b42318; bord
 .tag.ko{background:#fdecea;color:#b42318}
 .empty{padding:24px 8px;color:var(--mute);text-align:center}
 @media (min-width:860px){#hlist{padding-inline:max(24px,calc((100% - 980px)/2))}#hfilter{padding-inline:max(24px,calc((100% - 980px)/2))}.hnote{margin-inline:max(24px,calc((100% - 980px)/2))}.strip.ev .rest{justify-content:center}}
+.hrows{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.strip.ev.in .body{cursor:default}
+.order-bar{padding:0 12px 6px}
+@media (min-width:860px){#planes .order-bar{padding-inline:max(24px,calc((100% - 980px)/2))}}

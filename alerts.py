@@ -151,8 +151,11 @@ def decide(reg, ac, mem, now):
     t = now - int(ac.get("seen_pos") or 0)
     if alt == "ground":
         was_flying = bool(mem.get("air")) and ongoing(mem, now)
+        prev, prev_apt = mem.get("gnd"), mem.get("ga")
         mem.clear()
         mem["gnd"] = [round(ac["lat"], 4), round(ac["lon"], 4), t]  # pour retrouver l'aéroport de décollage
+        if prev and prev_apt is not None and collect.km(prev[0], prev[1], ac["lat"], ac["lon"]) < 3:
+            mem["ga"] = prev_apt   # même parking : l'aéroport est déjà connu
         return [("pose", "sol")] if was_flying else []
     if not isinstance(alt, (int, float)):
         return []
@@ -413,6 +416,38 @@ def main():
                 m["lost"] = True
                 record(reg, m["air"], "perdu", f"Plus de signal à {level(alt)}, {where(world, *pos)}" if pos else f"Plus de signal à {level(alt)}")
         m["shown"] = shown
+    # Dernier état connu de chaque avion de la liste (hors vol en cours) : au sol à tel aéroport, posé,
+    # signal perdu… L'appli l'affiche sur la carte au lieu de « aucun vol capté ».
+    last = {}
+    for code, reg in wanted.items():
+        m = memory.get(reg, {})
+        if m.get("air") and ongoing(m, now):
+            continue
+        if m.get("gnd") and m["gnd"][2] >= m.get("air", 0):
+            if "ga" not in m:
+                if world is None: world = load_world()
+                apt = world.nearest(m["gnd"][0], m["gnd"][1], 6) if world else None
+                m["ga"] = place(world, apt) if apt else ""
+            last[code] = [m["gnd"][2], "sol", m["ga"]]
+        elif m.get("air"):
+            kind = "pose" if landed(m, now) else "perdu"
+            if not (m.get("la") and m["la"][0] == m["air"] and m["la"][1] == kind):
+                if world is None: world = load_world()
+                pos = m.get("pos")
+                if kind == "pose":
+                    apt = world.nearest(pos[0], pos[1], 30) if world and pos else None
+                    m["la"] = [m["air"], kind, place(world, apt) if apt else ""]
+                else:
+                    m["la"] = [m["air"], kind, f"{level(m.get('alt', 0))}, {where(world, *pos)}" if pos else level(m.get("alt", 0))]
+            last[code] = m["la"]
+    if os.path.isdir(collect.OUT):
+        packs = {}
+        for code, v in last.items():
+            packs.setdefault(code[:2], {})[code] = v
+        os.makedirs(os.path.join(collect.OUT, "last"), exist_ok=True)
+        for prefix, data in packs.items():
+            with open(os.path.join(collect.OUT, "last", prefix + ".json"), "w") as f:
+                json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
     if hist is not None:
         limit = now - HISTORY_DAYS * 86400
         kept = [e for e in hist if e["t"] >= limit]

@@ -56,6 +56,10 @@
   <div class="tools" id="findbar" hidden>
     <label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.500"/><path d="M20 20l-4.300-4.300"/></svg><input id="find" type="search" placeholder="Rechercher une immat, ex. A7-HHH" aria-label="Rechercher dans mes avions" autocomplete="off" autocapitalize="characters"></label>
   </div>
+  <div class="chips order-bar" id="orderbar" role="group" aria-label="Tri" hidden>
+    <button class="chip toggle" data-order="mine" aria-pressed="true">Mon ordre</button>
+    <button class="chip toggle" data-order="recent" aria-pressed="false">Plus récents</button>
+  </div>
   <div class="chips cats" id="cats" role="group" aria-label="Catégorie" hidden></div>
   <ul id="list" class="scroll"></ul>
 </main>

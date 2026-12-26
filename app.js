@@ -168,6 +168,51 @@ async function movesOf(p) {
   if (!hex) return null;
   return (await shard(hex.slice(0, 2)))[hex] || [];
 }
+const packCache = new Map();
+function pack(dir, prefix) {
+  const key = dir + prefix, hit = packCache.get(key);
+  if (!hit || Date.now() - hit.at > 60000)
+    packCache.set(key, { at: Date.now(), data: getJSON('data/' + dir + '/' + prefix + '.json').catch(() => ({})).then(d => d || {}) });
+  return packCache.get(key).data;
+}
+async function eventsOf(p) {
+  const hex = await hexOf(p);
+  if (!hex) return [];
+  const since = Date.now() / 1000 - 30 * 86400;
+  return ((await pack('hist', hex.slice(0, 2)))[hex] || []).filter(([t]) => t >= since).map(([t, k, d, n]) => ({ t, k, d, n, p }));
+}
+// Moment lisible : « il y a 2 h 05 » si récent, sinon « hier à 13:32 », « mardi 23 décembre à 02:36 ».
+const when = t => Date.now() / 1000 - t < 6 * 3600 ? ago(t) : dayOf(t).toLowerCase() + ' à ' + hm(t);
+// Dernière chose connue d'un avion qui n'est pas en vol, toutes sources confondues : dernier état publié par
+// le robot (au sol, posé, signal perdu), historique des alertes, vols captés en Europe de l'Ouest.
+const statusCache = new Map();
+async function statusOf(p) {
+  const hex = await hexOf(p);
+  if (!hex) return { t: 0, text: 'Code transpondeur introuvable : à saisir dans sa fiche' };
+  const [last, events, moves] = await Promise.all([pack('last', hex.slice(0, 2)).then(d => d[hex]), eventsOf(p), movesOf(p).catch(() => [])]);
+  const found = [];
+  if (last) {
+    const [t, k, txt] = last;
+    found.push({ t, text: k === 'sol' ? (txt ? 'Au sol à ' + txt : 'Vu au sol') + ', ' + when(t)
+      : k === 'pose' ? 'Posé' + (txt ? ', probablement à ' + txt : '') + ', ' + when(t)
+      : 'Signal perdu ' + when(t) + (txt ? ', à ' + txt : '') });
+  }
+  const e = events[events.length - 1];
+  if (e) {
+    let dep = (e.d || '').replace(/^Aéroport de décollage : /, '').replace(/^Liaison : /, '').replace(/, d['’]après.*$/, '');
+    if (/^(inconnu|non relevé)/.test(dep)) dep = '';
+    found.push({ t: e.t, text: e.k === 'vol' ? 'Décollé ' + when(e.t) + (dep ? ', départ ' + dep : '')
+      : e.k === 'france' ? 'Entré en France ' + when(e.t)
+      : (e.d || KINDS[e.k]?.[0] || '') + ', ' + when(e.t) });
+  }
+  const m = moves?.[moves.length - 1];
+  if (m) found.push({ t: m.t, text: (m.k === 'a' ? 'Posé à ' : 'Parti de ') + (m.an || m.ap) + ', ' + when(m.t) });
+  if (landedLine(p)) found.push({ t: p.landed.t, text: landedLine(p) });
+  const best = found.sort((a, b) => b.t - a.t)[0] || { t: 0, text: 'Pas capté depuis le début du suivi : transpondeur coupé ou hors couverture' };
+  statusCache.set(p.reg, best);
+  return best;
+}
+
 async function liveOf(p) {
   const hex = p.hex || await hexOf(p);
   if (!hex) return null;
@@ -208,11 +253,17 @@ function flightRow(f) {
       el('b', { textContent: f.arr ? hm(f.arr.t) : '–' }), el('span', { textContent: to + (f.arr ? ' (' + f.arr.ap + ')' : '') })),
     call ? el('small', { textContent: 'Vol ' + call + ((f.dep || f.arr).e ? ', heure approximative' : '') }) : null);
 }
-function lastLine(moves) {
-  if (!moves) return 'Code transpondeur introuvable : à saisir dans sa fiche';
-  if (!moves.length) return 'Aucun vol capté hier ni aujourd’hui';
-  const m = moves[moves.length - 1];
-  return (m.k === 'a' ? 'Posé à ' : 'Parti de ') + (m.an || m.ap) + ', ' + dayOf(m.t).toLowerCase() + ' à ' + hm(m.t);
+
+// Historique de l'avion sur 30 jours (alertes, atterrissages, signaux), du plus récent au plus ancien.
+function historyBlock(events) {
+  if (!events.length) return [];
+  const out = []; let day = '';
+  for (const e of [...events].sort((a, b) => b.t - a.t)) {
+    const d = dayName(e.t);
+    if (d !== day) { day = d; out.push(el('li', { className: 'hour', textContent: d })); }
+    out.push(eventRow(e, true));
+  }
+  return [el('h3', { className: 'section', textContent: 'Historique (30 jours)' }), el('ul', { className: 'hrows' }, ...out)];
 }
 
 function planeSheet(p) {
@@ -279,7 +330,13 @@ function planeSheet(p) {
     const last = moves?.[moves.length - 1];
     if (last) facts.prepend(...[fact('Modèle', last.ty), fact('Compagnie', company(last))].filter(Boolean));
     if (!moves) { box.replaceChildren(el('p', { className: 'help', textContent: 'Code transpondeur introuvable : saisis-le plus bas pour retrouver ses vols.' })); return; }
-    if (!moves.length) { box.replaceChildren(el('p', { className: 'help', textContent: 'Aucun vol capté hier ni aujourd’hui en Europe de l’Ouest. Il est peut-être resté au sol ou a volé ailleurs.' })); return; }
+    if (!moves.length) {
+      Promise.all([eventsOf(p), statusOf(p)]).then(([events, st]) => {
+        if (!$('sheet').open || $('stitle').textContent !== p.reg) return;
+        box.replaceChildren(el('p', { className: 'help', textContent: 'Dernier mouvement connu : ' + st.text[0].toLowerCase() + st.text.slice(1) + '.' }), ...historyBlock(events));
+      });
+      return;
+    }
     const out = [];
     let group = null;
     for (const f of flightsOf(moves)) {
@@ -289,11 +346,13 @@ function planeSheet(p) {
     }
     box.replaceChildren(el('ul', { className: 'flights' }, ...out),
       el('p', { className: 'help', textContent: 'Vols captés en Europe de l’Ouest. Hier : journée complète. Aujourd’hui : relevés toutes les 10 minutes, donc incomplets.' }));
+    eventsOf(p).then(events => { if ($('sheet').open && $('stitle').textContent === p.reg) box.append(...historyBlock(events)); });
   });
 }
 
 const flying = new Map(); // immat -> position si en vol au dernier relevé
 
+let order = store.get('spotter.order', 'mine'), recencyLoad = 0;
 function renderPlanes() {
   const inList = planes;
   const used = Object.entries(CATEGORIES).filter(([k]) => inList.some(p => p.cat === k));
@@ -307,6 +366,8 @@ function renderPlanes() {
   // Recherche : immatriculation sans tiret ni casse (« a7hhh » trouve A7-HHH), ou nom de catégorie.
   const q = query.toUpperCase().replace(/[^A-Z0-9]/g, '');
   $('findbar').hidden = inList.length < 2;
+  $('orderbar').hidden = inList.length < 2;
+  all('[data-order]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.order === order)));
   const shown = inList.filter(p => (!cat || (cat === 'air' ? flying.get(p.reg) : cat === 'none' ? !CATEGORIES[p.cat] : p.cat === cat))
     && (!q || p.reg.toUpperCase().replace(/[^A-Z0-9]/g, '').includes(q) || (CATEGORIES[p.cat] || '').toUpperCase().includes(q)));
   $('sort').setAttribute('aria-pressed', sorting);
@@ -328,10 +389,19 @@ function renderPlanes() {
       el('li', { className: 'export' }, el('button', { className: 'primary', textContent: 'Terminé', onclick: () => { sorting = false; renderPlanes(); } })));
     return;
   }
+  if (order === 'recent' && !sorting) {
+    // En vol d'abord (signal le plus frais en tête), puis par dernier mouvement connu.
+    const key = p => flying.get(p.reg) ? 1e12 + flying.get(p.reg).t : statusCache.get(p.reg)?.t ?? -1;
+    shown.sort((a, b) => key(b) - key(a));
+    if (!recencyLoad || Date.now() - recencyLoad > 60000) {
+      recencyLoad = Date.now();
+      Promise.all(planes.map(statusOf)).then(() => { if (order === 'recent' && !sorting && !$('planes').hidden) renderPlanes(); });
+    }
+  }
   const items = shown.map(p => {
     const v = flying.get(p.reg);
-    const sub = el('span', { className: 'sub', textContent: v ? airLine(v) : landedLine(p) || 'Recherche du dernier vol…' });
-    if (!v && !landedLine(p)) movesOf(p).then(m => { sub.textContent = lastLine(m); store.set(KEY, planes); });
+    const sub = el('span', { className: 'sub', textContent: v ? airLine(v) : statusCache.get(p.reg)?.text || 'Recherche du dernier mouvement…' });
+    if (!v) statusOf(p).then(st => { sub.textContent = st.text; store.set(KEY, planes); });
     return el('li', { className: 'card' + (v ? ' air' : '') }, shot(p.reg),
       v ? el('span', { className: 'badge', textContent: 'En vol' }) : null,
       el('button', { className: 'open', onclick: () => planeSheet(p) },
@@ -431,7 +501,10 @@ function show(m, q, full) {
   mode = m;
   const url = full || BASE + q;
   if ($('map').getAttribute('src') !== url) $('map').src = url;
-  all('[data-h]').forEach(b => b.onclick = () => {
+  all('[data-order]').forEach(b => b.onclick = () => {
+  order = b.dataset.order; store.set('spotter.order', order); recencyLoad = 0; renderPlanes();
+});
+all('[data-h]').forEach(b => b.onclick = () => {
   hfilter = b.dataset.h;
   all('[data-h]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
   renderHistory();
@@ -531,6 +604,23 @@ const dayName = t => {
   const s = d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
   return s[0].toUpperCase() + s.slice(1);
 };
+function eventRow(e, inSheet = false) {
+  const [label, group] = KINDS[e.k];
+  const detail = (e.d || '').replace(/^Aéroport de décollage : /, 'Départ : ').replace(/^Liaison : /, '');
+  const tags = el('div', { className: 'tags' });
+  if (group === 'alert' && e.n) tags.append(el('span', { className: 'tag ' + (/^envoyée/.test(e.n) ? 'ok' : /^non envoyée/.test(e.n) ? 'ko' : ''), textContent: e.n[0].toUpperCase() + e.n.slice(1) }));
+  const inner = [el('span', { className: 'time' }, el('b', { textContent: hm(e.t) })),
+    el('span', { className: 'main' },
+      el('span', { className: 'top' }, inSheet ? el('span', { className: 'reg', textContent: label }) : el('span', { className: 'reg', textContent: e.p.reg }), inSheet ? '' : el('span', { className: 'type', textContent: label })),
+      el('span', { className: 'rest' },
+        detail ? el('span', { className: 'sub' }, el('span', { textContent: detail })) : '',
+        tags.children.length ? tags : ''))];
+  return el('li', { className: 'strip ev k-' + e.k + (inSheet ? ' in' : '') },
+    el('span', { className: 'edge' }),
+    inSheet ? el('div', { className: 'body' }, ...inner)
+      : el('button', { className: 'body', onclick: () => planeSheet(e.p), 'aria-label': e.p.reg + ', ' + label + ', ' + hm(e.t) }, ...inner));
+}
+
 async function renderHistory() {
   const list = $('hlist');
   if (!list.children.length) list.replaceChildren(el('li', { className: 'hour', textContent: 'Chargement…' }));
@@ -556,19 +646,7 @@ async function renderHistory() {
   for (const e of shown) {
     const name = dayName(e.t);
     if (name !== day) { day = name; items.push(el('li', { className: 'hour', textContent: name })); }
-    const [label, group] = KINDS[e.k];
-    const detail = (e.d || '').replace(/^Aéroport de décollage : /, 'Départ : ').replace(/^Liaison : /, '');
-    const tags = el('div', { className: 'tags' });
-    if (group === 'alert' && e.n) tags.append(el('span', { className: 'tag ' + (/^envoyée/.test(e.n) ? 'ok' : /^non envoyée/.test(e.n) ? 'ko' : ''), textContent: e.n[0].toUpperCase() + e.n.slice(1) }));
-    items.push(el('li', { className: 'strip ev k-' + e.k },
-      el('span', { className: 'edge' }),
-      el('button', { className: 'body', onclick: () => planeSheet(e.p), 'aria-label': e.p.reg + ', ' + label + ', ' + clock(e.t) },
-        el('span', { className: 'time' }, el('b', { textContent: clock(e.t) })),
-        el('span', { className: 'main' },
-          el('span', { className: 'top' }, el('span', { className: 'reg', textContent: e.p.reg }), el('span', { className: 'type', textContent: label })),
-          el('span', { className: 'rest' },
-            detail ? el('span', { className: 'sub' }, el('span', { textContent: detail })) : '',
-            tags.children.length ? tags : '')))));
+    items.push(eventRow(e));
   }
   list.replaceChildren(...items);
 }
@@ -583,6 +661,9 @@ function view(name) {
 }
 
 all('nav button').forEach(b => b.onclick = () => view(b.dataset.view));
+all('[data-order]').forEach(b => b.onclick = () => {
+  order = b.dataset.order; store.set('spotter.order', order); recencyLoad = 0; renderPlanes();
+});
 all('[data-h]').forEach(b => b.onclick = () => {
   hfilter = b.dataset.h;
   all('[data-h]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
