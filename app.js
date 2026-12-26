@@ -274,7 +274,7 @@ function planeSheet(p) {
   codeInput.onchange = () => {
     const v = codeInput.value.trim().toLowerCase();
     if (v && !/^[0-9a-f]{6}$/.test(v)) { toast('Le code compte 6 caractères, de 0 à 9 et de A à F'); return; }
-    p.hex = v || undefined; missing.delete(p.reg); store.set(KEY, planes);
+    p.hex = v || undefined; missing.delete(flatReg(p.reg)); store.set(KEY, planes);
     toast(v ? 'Code enregistré. Pense à renvoyer ta liste au robot.' : 'Code effacé');
     flying.delete(p.reg); checkFlying(); planeSheet(p);
   };
@@ -513,12 +513,15 @@ all('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode ==
 }
 // Dernier recours : la base d'avions de tar1090 (celle d'adsb.lol et du radar Planespotters), lue au fil
 // du téléchargement (9 Mo compressés) et seulement pour les immatriculations encore introuvables.
-const missing = new Set();
+const missing = new Set();   // immatriculations sans tiret ni casse
+const flatReg = r => r.toUpperCase().replace(/[^A-Z0-9]/g, '');
 let scanning = null;
 function scanDb(extra) {
-  if (scanning) return scanning.then(() => extra?.hex ? null : extra && !missing.has(extra.reg) ? scanDb(extra) : null);
+  if (scanning) return scanning.then(() => extra?.hex ? null : extra && !missing.has(flatReg(extra.reg)) ? scanDb(extra) : null);
   const want = new Map();
-  for (const p of [...planes, ...(extra ? [extra] : [])]) if (!p.hex && !missing.has(p.reg)) want.set(p.reg.toUpperCase(), [...(want.get(p.reg.toUpperCase()) || []), p]);
+  // Comparaison sans tiret : « PHUTL » trouve « PH-UTL », et l'immatriculation est remise dans sa forme officielle.
+  const flat = flatReg;
+  for (const p of [...planes, ...(extra ? [extra] : [])]) if (!p.hex && !missing.has(flat(p.reg))) want.set(flat(p.reg), [...(want.get(flat(p.reg)) || []), p]);
   if (!want.size || typeof DecompressionStream === 'undefined') return Promise.resolve();
   scanning = (async () => {
     const r = await fetch('https://raw.githubusercontent.com/wiedehopf/tar1090-db/csv/aircraft.csv.gz');
@@ -532,10 +535,10 @@ function scanDb(extra) {
       rest = lines.pop();
       for (const line of lines) {
         const a = line.indexOf(';'), b = line.indexOf(';', a + 1);
-        const found = want.get(line.slice(a + 1, b));
+        const reg = line.slice(a + 1, b), found = want.get(flat(reg));
         if (!found) continue;
-        for (const p of found) p.hex = line.slice(0, a).toLowerCase();
-        want.delete(line.slice(a + 1, b));
+        for (const p of found) { p.hex = line.slice(0, a).toLowerCase(); if (p.reg !== reg && flat(p.reg) === flat(reg)) p.reg = reg; }
+        want.delete(flat(reg));
         if (!want.size) { reader.cancel(); return; }
       }
     }
@@ -553,7 +556,8 @@ async function hexOf(p) {
   // D'abord l'annuaire publié par le robot (avions vus hier ou aujourd'hui), puis la base adsbdb.
   try {
     const book = await getJSON('data/r/' + (p.reg.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 2) || '_') + '.json');
-    if (book?.[p.reg]) return (p.hex = book[p.reg]);
+    const key = book && Object.keys(book).find(k => k.replace(/[^A-Z0-9]/gi, '').toUpperCase() === p.reg.replace(/[^A-Z0-9]/gi, '').toUpperCase());
+    if (key) { if (p.reg !== key) p.reg = key; return (p.hex = book[key]); }
   } catch (e) {}
   try {
     const r = await fetch('https://api.adsbdb.com/v0/aircraft/' + encodeURIComponent(p.reg), { signal: AbortSignal.timeout(8000) });

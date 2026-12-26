@@ -110,13 +110,14 @@ def parse(text):
 def from_db(regs):
     """Codes transpondeurs depuis la base tar1090 (en cache une semaine), pour les immats inconnues d'adsbdb."""
     import gzip
-    want, out = set(regs), {}
+    flat = lambda r: r.upper().replace("-", "")
+    want, out = {flat(r): r for r in regs}, {}   # « PHUTL » trouve « PH-UTL »
     try:
         with gzip.open(collect.ref_path("aircraft.csv.gz"), "rt", encoding="utf-8", errors="replace") as f:
             for line in f:
                 parts = line.split(";", 2)
-                if len(parts) > 1 and parts[1] in want:
-                    out[parts[1]] = parts[0].lower()
+                if len(parts) > 1 and flat(parts[1]) in want:
+                    out[want[flat(parts[1])]] = parts[0].lower()
     except Exception as e:
         print("base d'avions indisponible :", type(e).__name__, file=sys.stderr)
     return out
