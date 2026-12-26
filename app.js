@@ -218,7 +218,7 @@ async function statusOf(p) {
   if (m) found.push({ t: m.t, text: (m.k === 'a' ? 'Posé à ' : 'Parti de ') + (m.an || m.ap) + ', ' + when(m.t) });
   if (landedLine(p)) found.push({ t: p.landed.t, text: landedLine(p) });
   if (p.manual) found.push({ t: p.manual.t, text: manualLine(p.manual) });
-  const best = found.sort((a, b) => b.t - a.t)[0] || { t: 0, text: 'Pas capté depuis le début du suivi : transpondeur coupé ou hors couverture' };
+  const best = found.sort((a, b) => b.t - a.t)[0] || { t: 0, text: 'Aucun signal reçu par les sources gratuites : vol hors de leur couverture (Chine, Afrique…) ou transpondeur coupé. Vérifie avec « Radar »' };
   statusCache.set(p.reg, best);
   return best;
 }
