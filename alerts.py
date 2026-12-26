@@ -97,14 +97,18 @@ def latest_list():
             raise
     return read("liste.txt")[0]
 
+CIVIL = set()   # avions civils décorés (onglet « Civils ») : alerte à l'entrée en France seulement
+
 def parse(text):
-    """Une ligne par avion : « F-RARF » ou « F-RARF 3B76AE ». # pour un commentaire."""
+    """Une ligne par avion : « F-RARF », « F-RARF 3B76AE » ou « F-HPJE 39BDA4 CIVIL ». # pour un commentaire."""
     out = {}
+    CIVIL.clear()
     for line in text.splitlines():
         parts = line.split("#")[0].upper().replace(",", " ").split()
         if not parts: continue
         code = parts[1].lower() if len(parts) > 1 and len(parts[1]) == 6 and all(c in "0123456789ABCDEF" for c in parts[1]) else ""
         out[parts[0]] = code
+        if "CIVIL" in parts[1:]: CIVIL.add(parts[0])
     return out
 
 def from_db(regs):
@@ -392,6 +396,11 @@ def main():
                 mem["from"] = departure(world, mem)
                 if mem["from"]: mem["fn"] = place(world, mem["from"])
             title, body = message(reg, ac, kind, near, world, seen, now, mem)
+            if kind == "vol" and reg in CIVIL:
+                # Avion civil : pas de notification au décollage, mais le vol reste dans l'historique.
+                line = next((l for l in body.split("\n") if l.startswith(("Liaison", "Aéroport de décollage"))), "")
+                record(reg, mem.get("since", now), kind, line, "sans notification (avion civil)")
+                continue
             try:
                 gh("POST", "/issues", {"title": title, "body": body}); sent += 1
             except Exception as e:

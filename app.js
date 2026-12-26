@@ -131,17 +131,23 @@ function addSheet() {
       kind = kind === k ? '' : k;
       kinds.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b === e.currentTarget && kind === k));
     } })));
-  const form = el('form', {}, input, err, el('p', { className: 'group', textContent: 'Catégorie (facultatif)' }), kinds,
+  const civ = scope === 'civ';
+  const liv = el('input', { className: 'field', placeholder: 'Nom de la livrée (facultatif), ex. Star Wars', maxLength: 40, 'aria-label': 'Nom de la livrée' });
+  const form = el('form', {}, input, err, ...(civ ? [liv] : [el('p', { className: 'group', textContent: 'Catégorie (facultatif)' }), kinds]),
     el('button', { className: 'primary wide', textContent: 'Ajouter' }),
-    el('p', { className: 'help', textContent: 'L’avion apparaît dans ta liste, sur le radar avec « Les miens » et, une fois ta liste copiée dans liste.txt, dans les alertes.' }));
+    el('p', { className: 'help', textContent: civ
+      ? 'L’avion apparaît dans Civils, séparé de tes autres avions. Une fois ta liste envoyée au robot : statut « En vol » et notification seulement quand il entre en France.'
+      : 'L’avion apparaît dans ta liste, sur le radar avec « Les miens » et, une fois ta liste envoyée au robot, dans les alertes.' }));
   form.onsubmit = e => {
     e.preventDefault();
-    const reg = input.value.trim().toUpperCase(), where = 'watch';
+    const reg = input.value.trim().toUpperCase(), where = civ ? 'civ' : 'watch';
     if (!/^[A-Z0-9][A-Z0-9-]{1,9}$/.test(reg)) { err.textContent = 'Saisis une immatriculation, par exemple F-RARF.'; return; }
     close();
-    toast(put(reg, where, undefined, kind || undefined) ? reg + ' ajouté' : 'Enregistrement impossible sur cet appareil');
+    const ok = put(reg, where, undefined, civ ? undefined : kind || undefined);
+    if (civ) { const p = planes.find(x => x.reg === reg); if (p) { p.livery = liv.value.trim() || undefined; store.set(KEY, planes); refresh(); } }
+    toast(ok ? reg + ' ajouté' + (civ ? ' aux civils' : '') : 'Enregistrement impossible sur cet appareil');
   };
-  open('Ajouter un avion', form);
+  open(civ ? 'Ajouter un avion civil' : 'Ajouter un avion', form);
   input.focus();
 }
 
@@ -278,7 +284,7 @@ function historyBlock(events) {
 
 function planeSheet(p) {
   const fact = (k, v) => v ? el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v })) : null;
-  const facts = el('dl', { className: 'facts' }, fact('Catégorie', CATEGORIES[p.cat] || 'Non classé'));
+  const facts = el('dl', { className: 'facts' }, isCiv(p) ? fact('Livrée', p.livery || 'Non nommée') : fact('Catégorie', CATEGORIES[p.cat] || 'Non classé'));
   // Code transpondeur modifiable : utile quand les bases ne connaissent pas encore une immatriculation.
   const codeInput = el('input', { className: 'field', value: (p.hex || '').toUpperCase(), maxLength: 6, placeholder: 'Ex. 06A3D5', autocapitalize: 'characters', 'aria-label': 'Code transpondeur de ' + p.reg });
   codeInput.onchange = () => {
@@ -398,8 +404,20 @@ function planeSheet(p) {
 const flying = new Map(); // immat -> position si en vol au dernier relevé
 
 let order = store.get('spotter.order', 'mine'), recencyLoad = 0;
+let scope = 'watch';   // 'civ' : onglet Civils
+const isCiv = p => p.list === 'civ';
+const inScope = p => (scope === 'civ') === isCiv(p);
+const livery = p => p.livery ? 'Livrée « ' + p.livery + ' »' : '';
+function editLivery(p) {
+  const input = el('input', { className: 'field', value: p.livery || '', maxLength: 40, placeholder: 'Ex. Star Wars, Retro 1970', 'aria-label': 'Nom de la livrée de ' + p.reg });
+  const form = el('form', {}, input, el('button', { className: 'primary wide', textContent: 'Enregistrer' }));
+  form.onsubmit = e => { e.preventDefault(); p.livery = input.value.trim() || undefined; store.set(KEY, planes); close(); refresh(); };
+  open('Livrée de ' + p.reg, form);
+  input.focus();
+}
 function renderPlanes() {
-  const inList = planes;
+  const inList = planes.filter(inScope);
+  $('planes').querySelector('h1').textContent = scope === 'civ' ? 'Civils' : 'Mes avions';
   const used = Object.entries(CATEGORIES).filter(([k]) => inList.some(p => p.cat === k));
   const air = inList.filter(p => flying.get(p.reg)).length;
   if (cat && cat !== 'air' && cat !== 'none' && !used.some(([k]) => k === cat)) cat = '';
@@ -450,12 +468,14 @@ function renderPlanes() {
     return el('li', { className: 'card' + (v ? ' air' : '') }, shot(p.reg),
       v ? el('span', { className: 'badge', textContent: 'En vol' }) : null,
       el('button', { className: 'open', onclick: () => planeSheet(p) },
-        el('span', {}, el('span', { className: 'reg', textContent: p.reg }), sub), icon('right')),
+        el('span', {}, el('span', { className: 'reg', textContent: p.reg }), isCiv(p) && p.livery ? el('span', { className: 'livery', textContent: livery(p) }) : '', sub), icon('right')),
       el('div', { className: 'quick' },
-        el('button', { className: 'chip', onclick: () => pickCategory(p) }, CATEGORIES[p.cat] || 'Choisir une catégorie', icon('down')),
+        isCiv(p) ? el('button', { className: 'chip', onclick: () => editLivery(p) }, p.livery ? 'Livrée' : 'Nommer la livrée', icon('down'))
+          : el('button', { className: 'chip', onclick: () => pickCategory(p) }, CATEGORIES[p.cat] || 'Choisir une catégorie', icon('down')),
         el('button', { className: 'chip', textContent: 'Radar', onclick: () => { view('radar'); locate(p.reg, p.hex); } })));
   });
-  if (!shown.length) items.push(planes.length
+  if (!shown.length && scope === 'civ' && !inList.length) items.push(empty('Aucun avion civil', 'Ajoute les avions décorés que tu veux photographier : ils restent séparés de tes militaires et privés.', el('button', { className: 'primary', textContent: 'Ajouter un avion civil', onclick: addSheet })));
+  else if (!shown.length) items.push(inList.length
     ? q ? empty('Aucun avion trouvé', 'Aucune immatriculation de ta liste ne contient « ' + query + ' »' + (cat ? ' avec ce filtre' : '') + '.')
     : empty(cat === 'air' ? 'Aucun avion en vol' : 'Aucun avion dans cette catégorie', cat === 'air' ? 'Aucun de tes avions n’a été vu en vol au dernier relevé.' : 'Change de filtre pour voir les autres.')
     : empty('Aucun avion', 'Ajoute une immatriculation pour suivre ses vols et le voir sur le radar.', el('button', { className: 'primary', textContent: 'Ajouter un avion', onclick: addSheet })));
@@ -532,7 +552,7 @@ const REPO = 'gwendix44-dev/alertes';
 async function copyList() {
   await Promise.all(planes.map(hexOf));
   store.set(KEY, planes);
-  const text = planes.map(p => p.hex ? p.reg + ' ' + p.hex.toUpperCase() : p.reg).join('\n') + '\n';
+  const text = planes.map(p => [p.reg, p.hex ? p.hex.toUpperCase() : '', isCiv(p) ? 'CIVIL' : ''].filter(Boolean).join(' ')).join('\n') + '\n';
   const name = 'listes/' + new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + '.txt';
   const url = 'https://github.com/' + REPO + '/new/main?filename=' + encodeURIComponent(name) + '&value=' + encodeURIComponent(text);
   open('Envoyer ma liste au robot',
@@ -546,15 +566,7 @@ function show(m, q, full) {
   mode = m;
   const url = full || BASE + q;
   if ($('map').getAttribute('src') !== url) $('map').src = url;
-  all('[data-order]').forEach(b => b.onclick = () => {
-  order = b.dataset.order; store.set('spotter.order', order); recencyLoad = 0; renderPlanes();
-});
-all('[data-h]').forEach(b => b.onclick = () => {
-  hfilter = b.dataset.h;
-  all('[data-h]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
-  renderHistory();
-});
-all('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === m));
+  all('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === m));
 }
 // Dernier recours : la base d'avions de tar1090 (celle d'adsb.lol et du radar Planespotters), lue au fil
 // du téléchargement (9 Mo compressés) et seulement pour les immatriculations encore introuvables.
@@ -702,10 +714,12 @@ async function renderHistory() {
 
 /* ---------- Navigation ---------- */
 function view(name) {
-  for (const n of ['radar', 'planes', 'history']) $(n).hidden = n !== name;
+  if (name === 'civils' || name === 'planes') { scope = name === 'civils' ? 'civ' : 'watch'; cat = ''; query = ''; if ($('find')) $('find').value = ''; }
+  const shown = name === 'civils' ? 'planes' : name;
+  for (const n of ['radar', 'planes', 'history']) $(n).hidden = n !== shown;
   all('nav button').forEach(b => b.dataset.view === name ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   if (name === 'radar' && !$('map').getAttribute('src') && mode === 'mil') radar('mil');
-  if (name === 'planes') renderPlanes();
+  if (shown === 'planes') renderPlanes();
   if (name === 'history') renderHistory();
 }
 

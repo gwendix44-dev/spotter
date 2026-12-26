@@ -110,7 +110,7 @@ main{order:0;flex:1;min-height:0;display:flex;flex-direction:column;width:100%}
 .empty h3{color:var(--ink);font-size:18px;font-weight:600;margin-bottom:4px}
 .empty .primary{margin-top:16px}
 
-nav{order:1;display:grid;grid-template-columns:repeat(3,1fr);background:var(--paper);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);flex:none}
+nav{order:1;display:grid;grid-template-columns:repeat(4,1fr);background:var(--paper);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);flex:none}
 nav .brand{display:none}
 nav button{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 0 9px;font-size:12px;font-weight:600;color:var(--mute)}
 nav button svg{box-sizing:content-box;padding:3px 16px;border-radius:14px}
@@ -244,3 +244,5 @@ button.alarm { background: #b42318; color: #fff; border: 2px solid #b42318; bord
 .strip.ev.in .body{cursor:default}
 .order-bar{flex:none;margin:0;padding:10px 12px 0}
 @media (min-width:860px){#planes .order-bar{padding-inline:max(24px,calc((100% - 980px)/2))}}
+.card .livery{display:block;font-weight:600;color:var(--ink);margin:2px 0 2px}
+.bar>.title{margin-right:auto}
