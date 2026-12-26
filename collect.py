@@ -148,6 +148,15 @@ class World:
                     if d <= limit_km:
                         yield a, d
 
+    def iata(self, code):
+        """Code OACI d'un aéroport à partir de son code IATA (« NTE » -> « LFRS »)."""
+        if not hasattr(self, "_iata"):
+            self._iata = {}
+            for icao, (name, town, ia, country) in self.names.items():
+                if ia and (ia not in self._iata or icao[:1] != "K"):
+                    self._iata[ia] = icao
+        return self._iata.get(code.upper())
+
     def coord(self, code):
         """Position d'un aéroport (code OACI), partout dans le monde."""
         if not hasattr(self, "_coords"):

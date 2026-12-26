@@ -97,10 +97,11 @@ def latest_list():
             raise
     return read("liste.txt")[0]
 
-CIVIL = set()   # avions civils décorés (onglet « Civils ») : alerte à l'entrée en France seulement
+CIVIL = {}   # avions civils décorés (onglet « Civils ») -> codes IATA des aéroports choisis
 
 def parse(text):
-    """Une ligne par avion : « F-RARF », « F-RARF 3B76AE » ou « F-HPJE 39BDA4 CIVIL ». # pour un commentaire."""
+    """Une ligne par avion : « F-RARF », « F-RARF 3B76AE » ou « F-HPJE 39BDA4 CIVIL NTE,CDG » (civil et ses
+    aéroports choisis). # pour un commentaire."""
     out = {}
     CIVIL.clear()
     for line in text.splitlines():
@@ -108,7 +109,8 @@ def parse(text):
         if not parts: continue
         code = parts[1].lower() if len(parts) > 1 and len(parts[1]) == 6 and all(c in "0123456789ABCDEF" for c in parts[1]) else ""
         out[parts[0]] = code
-        if "CIVIL" in parts[1:]: CIVIL.add(parts[0])
+        if "CIVIL" in parts[1:]:
+            CIVIL[parts[0]] = {t for t in parts[parts.index("CIVIL") + 1:] if len(t) == 3 and t.isalnum()}
     return out
 
 def from_db(regs):
@@ -249,9 +251,48 @@ def message(reg, ac, kind, near, world, seen, now, mem=None):
     when = took_off[2] if kind == "vol" and took_off and now - took_off[2] < 3 * 3600 else \
         mem["since"] if kind == "vol" and mem and mem.get("since") else now
     hour = time.strftime("%H:%M", time.localtime(when))
-    title = " · ".join([("🇫🇷 " if kind == "france" else "✈️ ") + reg, ac.get("t") or "type inconnu", company, line[1].split(",")[0], hour])
+    if kind == "dest":
+        if not route:
+            line = ("Liaison", (place(world, mem["from"]) if mem and mem.get("from") else "départ inconnu") + " → " + place(world, near))
+        hour = "arrivée vers " + time.strftime("%H:%M", time.localtime(eta(world, ac, near, now)))
+    title = " · ".join([{"france": "🇫🇷 ", "dest": "📸 "}.get(kind, "✈️ ") + reg, ac.get("t") or "type inconnu", company, line[1].split(",")[0], hour])
     body = "\n".join([f"Immat : {reg}", f"Appareil : {ac.get('t') or 'inconnu'}", f"Compagnie : {company}", f"{line[0]} : {line[1]}", f"Heure : {hour}"])
     return title, body
+
+def eta(world, ac, dest, now):
+    """Heure d'arrivée estimée : distance restante à la vitesse sol, plus l'approche."""
+    c = world.coord(dest) if world else None
+    gs = ac.get("gs") or 420
+    if not c or ac.get("lat") is None: return now
+    return now + collect.km(ac["lat"], ac["lon"], *c) / (max(gs, 150) * 1.852) * 3600 + 8 * 60
+
+def next_stop(world, route, mem, ac):
+    """Prochaine escale d'une liaison (qui peut en compter plusieurs) : après l'aéroport de départ observé,
+    sinon la fin du tronçon le plus proche de l'avion."""
+    if mem.get("from") in route[:-1]: return route[route.index(mem["from"]) + 1]
+    if len(route) == 2: return route[1]
+    pts = [world.coord(c) for c in route]
+    if None in pts: return route[-1]
+    def gap(a, b):  # distance de l'avion au tronçon a-b (approchée par 20 points)
+        return min(collect.km(ac["lat"], ac["lon"], a[0] + (b[0] - a[0]) * i / 20, a[1] + (b[1] - a[1]) * i / 20) for i in range(21))
+    i = min(range(len(route) - 1), key=lambda k: gap(pts[k], pts[k + 1]))
+    return route[i + 1]
+
+def heading_to(world, reg, ac, mem):
+    """L'avion civil va-t-il vers un des aéroports choisis ? (liaison de l'indicatif vérifiée, sinon approche)"""
+    wanted = {world.iata(c) for c in CIVIL.get(reg, ())} - {None}
+    if not wanted or ac.get("lat") is None: return None
+    call = (ac.get("flight") or "").strip()
+    route = world.routes.get(call)
+    if route and route_fits(world, route, mem, ac):
+        stop = next_stop(world, route, mem, ac)
+        if stop in wanted: return stop
+    alt, rate = ac.get("alt_baro"), ac.get("baro_rate", ac.get("geom_rate")) or 0
+    if isinstance(alt, (int, float)) and alt < 15000 and rate <= -300:
+        for code in wanted:
+            c = world.coord(code)
+            if c and code != mem.get("from") and collect.km(ac["lat"], ac["lon"], *c) < 90: return code
+    return None
 
 def route_fits(world, route, mem, ac):
     """La liaison donnée par l'indicatif colle-t-elle avec ce qu'on a vu de l'avion ?"""
@@ -382,7 +423,19 @@ def main():
         if not reg: continue
         old = json.loads(json.dumps(memory.get(reg, {})))
         mem = memory.setdefault(reg, {})
-        for kind, near in decide(reg, ac, mem, now):
+        alerts_now = decide(reg, ac, mem, now)
+        # Civil vers un de ses aéroports : une alerte par vol, dès que la destination est connue.
+        if CIVIL.get(reg) and isinstance(ac.get("alt_baro"), (int, float)) and mem.get("air") and not mem.get("dn"):
+            if world is None:
+                world, seen = load_world(), load_seen()
+            if world and not mem.get("from"):
+                mem["from"] = departure(world, mem)
+                if mem["from"]: mem["fn"] = place(world, mem["from"])
+            dest = heading_to(world, reg, ac, mem) if world else None
+            if dest:
+                mem["dn"] = dest
+                alerts_now.append(("dest", dest))
+        for kind, near in alerts_now:
             if world is None:
                 world, seen = load_world(), load_seen()  # chargés seulement s'il y a une alerte
             if kind == "pose":
@@ -396,10 +449,12 @@ def main():
                 mem["from"] = departure(world, mem)
                 if mem["from"]: mem["fn"] = place(world, mem["from"])
             title, body = message(reg, ac, kind, near, world, seen, now, mem)
-            if kind == "vol" and reg in CIVIL:
-                # Avion civil : pas de notification au décollage, mais le vol reste dans l'historique.
+            if reg in CIVIL and (kind == "vol" or (kind == "france" and CIVIL[reg])):
+                # Avion civil : pas de notification au décollage (ni à l'entrée en France s'il a des aéroports
+                # choisis), mais le mouvement reste dans l'historique.
                 line = next((l for l in body.split("\n") if l.startswith(("Liaison", "Aéroport de décollage"))), "")
-                record(reg, mem.get("since", now), kind, line, "sans notification (avion civil)")
+                record(reg, mem.get("since", now) if kind == "vol" else now, kind, line,
+                       "sans notification (avion civil)" if kind == "vol" else "sans notification (aéroports choisis)")
                 continue
             try:
                 gh("POST", "/issues", {"title": title, "body": body}); sent += 1

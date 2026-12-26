@@ -133,10 +133,11 @@ function addSheet() {
     } })));
   const civ = scope === 'civ';
   const liv = el('input', { className: 'field', placeholder: 'Nom de la livrée (facultatif), ex. Star Wars', maxLength: 40, 'aria-label': 'Nom de la livrée' });
-  const form = el('form', {}, input, err, ...(civ ? [liv] : [el('p', { className: 'group', textContent: 'Catégorie (facultatif)' }), kinds]),
+  const apts = airportsField([]);
+  const form = el('form', {}, input, err, ...(civ ? [liv, el('p', { className: 'group', textContent: 'Aéroports qui déclenchent une alerte (facultatif)' }), apts.input, apts.hint] : [el('p', { className: 'group', textContent: 'Catégorie (facultatif)' }), kinds]),
     el('button', { className: 'primary wide', textContent: 'Ajouter' }),
     el('p', { className: 'help', textContent: civ
-      ? 'L’avion apparaît dans Civils, séparé de tes autres avions. Une fois ta liste envoyée au robot : statut « En vol » et notification seulement quand il entre en France.'
+      ? 'L’avion apparaît dans Civils, séparé de tes autres avions. Une fois ta liste envoyée au robot : statut « En vol » et notification quand il part vers un de tes aéroports (sans aéroport choisi : quand il entre en France).'
       : 'L’avion apparaît dans ta liste, sur le radar avec « Les miens » et, une fois ta liste envoyée au robot, dans les alertes.' }));
   form.onsubmit = e => {
     e.preventDefault();
@@ -144,7 +145,7 @@ function addSheet() {
     if (!/^[A-Z0-9][A-Z0-9-]{1,9}$/.test(reg)) { err.textContent = 'Saisis une immatriculation, par exemple F-RARF.'; return; }
     close();
     const ok = put(reg, where, undefined, civ ? undefined : kind || undefined);
-    if (civ) { const p = planes.find(x => x.reg === reg); if (p) { p.livery = liv.value.trim() || undefined; store.set(KEY, planes); refresh(); } }
+    if (civ) { const p = planes.find(x => x.reg === reg); if (p) { p.livery = liv.value.trim() || undefined; const a = apts.codes(); if (a.length) p.airports = a; store.set(KEY, planes); refresh(); } }
     toast(ok ? reg + ' ajouté' + (civ ? ' aux civils' : '') : 'Enregistrement impossible sur cet appareil');
   };
   open(civ ? 'Ajouter un avion civil' : 'Ajouter un avion', form);
@@ -284,7 +285,7 @@ function historyBlock(events) {
 
 function planeSheet(p) {
   const fact = (k, v) => v ? el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v })) : null;
-  const facts = el('dl', { className: 'facts' }, isCiv(p) ? fact('Livrée', p.livery || 'Non nommée') : fact('Catégorie', CATEGORIES[p.cat] || 'Non classé'));
+  const facts = el('dl', { className: 'facts' }, ...(isCiv(p) ? [fact('Livrée', p.livery || 'Non nommée'), fact('Alerte vers', p.airports?.length ? p.airports.join(', ') : 'Aucun aéroport : alerte à l’entrée en France')] : [fact('Catégorie', CATEGORIES[p.cat] || 'Non classé')]));
   // Code transpondeur modifiable : utile quand les bases ne connaissent pas encore une immatriculation.
   const codeInput = el('input', { className: 'field', value: (p.hex || '').toUpperCase(), maxLength: 6, placeholder: 'Ex. 06A3D5', autocapitalize: 'characters', 'aria-label': 'Code transpondeur de ' + p.reg });
   codeInput.onchange = () => {
@@ -407,13 +408,33 @@ let order = store.get('spotter.order', 'mine'), recencyLoad = 0;
 let scope = 'watch';   // 'civ' : onglet Civils
 const isCiv = p => p.list === 'civ';
 const inScope = p => (scope === 'civ') === isCiv(p);
-const livery = p => p.livery ? 'Livrée « ' + p.livery + ' »' : '';
+const livery = p => [p.livery ? 'Livrée « ' + p.livery + ' »' : '', p.airports?.length ? 'Alerte vers ' + p.airports.join(', ') : ''].filter(Boolean).join(' · ');
 function editLivery(p) {
   const input = el('input', { className: 'field', value: p.livery || '', maxLength: 40, placeholder: 'Ex. Star Wars, Retro 1970', 'aria-label': 'Nom de la livrée de ' + p.reg });
   const form = el('form', {}, input, el('button', { className: 'primary wide', textContent: 'Enregistrer' }));
   form.onsubmit = e => { e.preventDefault(); p.livery = input.value.trim() || undefined; store.set(KEY, planes); close(); refresh(); };
   open('Livrée de ' + p.reg, form);
   input.focus();
+}
+const parseCodes = v => [...new Set(v.toUpperCase().split(/[^A-Z0-9]+/).filter(c => c.length === 3))];
+function airportsField(initial) {
+  const input = el('input', { className: 'field', value: (initial || []).join(', '), placeholder: 'Codes IATA, ex. NTE, CDG, ORY', 'aria-label': 'Aéroports qui déclenchent une alerte' });
+  const hint = el('p', { className: 'help' });
+  const check = () => {
+    const codes = parseCodes(input.value);
+    if (!codes.length) { hint.textContent = 'Notification quand il part vers un de ces aéroports, avec l’heure d’arrivée estimée.'; return; }
+    Promise.all(codes.map(iataOf)).then(found => { hint.textContent = codes.map((c, i) => found[i] ? found[i][1] + ' (' + c + ')' : c + ' : code inconnu').join(' · '); });
+  };
+  input.oninput = check; check();
+  return { input, hint, codes: () => parseCodes(input.value) };
+}
+function editAirports(p) {
+  const f = airportsField(p.airports);
+  const form = el('form', {}, f.input, f.hint, el('button', { className: 'primary wide', textContent: 'Enregistrer' }),
+    el('p', { className: 'help', textContent: 'Pense à « Envoyer ma liste au robot » ensuite : c’est lui qui envoie les notifications.' }));
+  form.onsubmit = e => { e.preventDefault(); p.airports = f.codes(); if (!p.airports.length) delete p.airports; store.set(KEY, planes); close(); refresh(); toast('Aéroports de ' + p.reg + ' enregistrés'); };
+  open('Aéroports de ' + p.reg, form);
+  f.input.focus();
 }
 function renderPlanes() {
   const inList = planes.filter(inScope);
@@ -468,9 +489,10 @@ function renderPlanes() {
     return el('li', { className: 'card' + (v ? ' air' : '') }, shot(p.reg),
       v ? el('span', { className: 'badge', textContent: 'En vol' }) : null,
       el('button', { className: 'open', onclick: () => planeSheet(p) },
-        el('span', {}, el('span', { className: 'reg', textContent: p.reg }), isCiv(p) && p.livery ? el('span', { className: 'livery', textContent: livery(p) }) : '', sub), icon('right')),
+        el('span', {}, el('span', { className: 'reg', textContent: p.reg }), isCiv(p) && livery(p) ? el('span', { className: 'livery', textContent: livery(p) }) : '', sub), icon('right')),
       el('div', { className: 'quick' },
-        isCiv(p) ? el('button', { className: 'chip', onclick: () => editLivery(p) }, p.livery ? 'Livrée' : 'Nommer la livrée', icon('down'))
+        isCiv(p) ? el('button', { className: 'chip', onclick: () => editLivery(p) }, p.livery ? 'Livrée' : 'Nommer la livrée', icon('down')) : null,
+        isCiv(p) ? el('button', { className: 'chip', onclick: () => editAirports(p) }, p.airports?.length ? 'Aéroports (' + p.airports.length + ')' : 'Choisir des aéroports', icon('down'))
           : el('button', { className: 'chip', onclick: () => pickCategory(p) }, CATEGORIES[p.cat] || 'Choisir une catégorie', icon('down')),
         el('button', { className: 'chip', textContent: 'Radar', onclick: () => { view('radar'); locate(p.reg, p.hex); } })));
   });
@@ -552,7 +574,7 @@ const REPO = 'gwendix44-dev/alertes';
 async function copyList() {
   await Promise.all(planes.map(hexOf));
   store.set(KEY, planes);
-  const text = planes.map(p => [p.reg, p.hex ? p.hex.toUpperCase() : '', isCiv(p) ? 'CIVIL' : ''].filter(Boolean).join(' ')).join('\n') + '\n';
+  const text = planes.map(p => [p.reg, p.hex ? p.hex.toUpperCase() : '', isCiv(p) ? 'CIVIL' : '', isCiv(p) ? (p.airports || []).join(',') : ''].filter(Boolean).join(' ')).join('\n') + '\n';
   const name = 'listes/' + new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + '.txt';
   const url = 'https://github.com/' + REPO + '/new/main?filename=' + encodeURIComponent(name) + '&value=' + encodeURIComponent(text);
   open('Envoyer ma liste au robot',
@@ -654,7 +676,7 @@ function radar(m) { pass++; note(''); show(m, m === 'mil' ? '&filterDbFlag=milit
 // Publié par le robot sur 30 jours : décollages et entrées en France (avec le résultat de l'envoi de la
 // notification), atterrissages, signaux perdus et retrouvés. Seuls les avions de cette liste sont affichés.
 const KINDS = {
-  vol: ['Décollage', 'alert'], france: ['Entrée en France', 'alert'], approche: ['Approche (ancienne alerte)', 'alert'],
+  vol: ['Décollage', 'alert'], france: ['Entrée en France', 'alert'], dest: ['Vers mes aéroports', 'alert'], approche: ['Approche (ancienne alerte)', 'alert'],
   pose: ['Atterrissage', 'move'], perdu: ['Signal perdu', 'move'], retrouve: ['Signal retrouvé', 'move'] };
 let hfilter = 'all';
 const dayName = t => {
