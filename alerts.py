@@ -1,6 +1,6 @@
 """Alertes : lit la liste dans un dépôt privé, cherche les avions (adsb.lol), ouvre une issue par alerte.
 Le dépôt public ne doit rien afficher de la liste : aucune immat ni code dans les messages du journal."""
-import base64, json, math, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+import base64, json, math, os, re, re, sys, time, urllib.error, urllib.parse, urllib.request
 import collect, push
 
 GAP = 90 * 60     # ancienne mémoire (sans altitude) : au-delà, le prochain signal compte comme un nouveau vol
@@ -335,6 +335,18 @@ def main():
     state = json.loads(raw) if raw else {}
     cache, memory = state.setdefault("codes", {}), state.setdefault("planes", {})
     resolve(planes, cache)
+    # Les codes connus du robot (y compris corrigés à la main) vont dans l'annuaire que lit l'appli.
+    if os.path.isdir(os.path.join(collect.OUT, "r")):
+        add = {}
+        for reg, code in planes.items():
+            if code and "-" in reg:
+                add.setdefault(re.sub(r"[^A-Z0-9]", "", reg)[:2] or "_", {})[reg] = code
+        for prefix, part in add.items():
+            path = os.path.join(collect.OUT, "r", prefix + ".json")
+            try: book = json.load(open(path))
+            except Exception: book = {}
+            book.update(part)
+            with open(path, "w") as f: json.dump(book, f, separators=(",", ":"))
     wanted = {code: reg for reg, code in planes.items() if code}
     codes, best = sorted(wanted), {}
     for base in ("https://api.adsb.lol/v2/hex/", "https://opendata.adsb.fi/api/v2/hex/"):
