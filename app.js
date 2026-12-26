@@ -155,7 +155,10 @@ function addSheet() {
 
 function pickCategory(p, after) {
   const row = (k, name) => {
-    const b = el('button', { className: 'opt', onclick: () => { p.cat = k; store.set(KEY, planes); close(); refresh(); if (after) after(); } }, el('span', { textContent: name }), el('span'));
+    const b = el('button', { className: 'opt', onclick: () => {
+      p.cat = k; store.set(KEY, planes); close(); refresh(); if (after) after();
+      if (k === 'civ') toast(p.reg + ' est maintenant dans l’onglet Civils');
+    } }, el('span', { textContent: k === 'civ' ? 'Civil (va dans l’onglet Civils)' : name }), el('span'));
     if ((p.cat || '') === k) b.setAttribute('aria-current', 'true');
     return b;
   };
@@ -355,10 +358,13 @@ function planeSheet(p) {
     el('button', { className: 'secondary wide', textContent: p.manual ? 'Modifier la dernière activité' : 'Saisir la dernière activité', onclick: activityForm }),
     p.manual ? el('button', { className: 'secondary', textContent: 'Effacer', onclick: () => { delete p.manual; store.set(KEY, planes); statusCache.delete(p.reg); recencyLoad = 0; renderPlanes(); planeSheet(p); } }) : '');
   const activityBox = el('div', { className: 'landbox' });
+  const back = isCiv(p) ? el('button', { className: 'secondary wide', textContent: 'Déplacer vers Mes avions', onclick: () => {
+    p.list = 'watch'; delete p.airports; store.set(KEY, planes); close(); refresh(); toast(p.reg + ' est revenu dans Mes avions : choisis sa catégorie');
+  } }) : '';
   open(p.reg, shot(p.reg), facts, landBox, activityBox,
     el('h3', { className: 'section', textContent: 'Sur le radar ADS-B Exchange' }), mini,
     el('p', { className: 'help', textContent: 'Historique du jour de l’avion, avec sa position s’il vole en ce moment.' }),
-    el('button', { className: 'secondary wide', textContent: 'Changer la catégorie', onclick: () => pickCategory(p, () => planeSheet(p)) }),
+    isCiv(p) ? back : el('button', { className: 'secondary wide', textContent: 'Changer la catégorie', onclick: () => pickCategory(p, () => planeSheet(p)) }),
     codeBox,
     el('h3', { className: 'section', textContent: 'Vols d’hier et d’aujourd’hui' }), box,
     el('p', { className: 'help', textContent: 'Ses prochains vols prévus sont consultables sur sa page FlightRadar24.' }),
@@ -446,6 +452,10 @@ function editAirports(p) {
   f.input.focus();
 }
 function renderPlanes() {
+  // Un avion classé « Civil » va dans l'onglet Civils (et y reste séparé des militaires et privés).
+  let moved = false;
+  for (const p of planes) if (p.cat === 'civ') { p.list = 'civ'; delete p.cat; moved = true; }
+  if (moved) store.set(KEY, planes);
   const inList = planes.filter(inScope);
   $('planes').querySelector('h1').textContent = scope === 'civ' ? 'Civils' : 'Mes avions';
   const used = Object.entries(CATEGORIES).filter(([k]) => inList.some(p => p.cat === k));
