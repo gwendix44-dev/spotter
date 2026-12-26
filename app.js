@@ -578,8 +578,12 @@ const PUSH_TEXT = { on: 'Notifications activées sur cet appareil', off: 'Active
 function pushState() {
   if (!pushOK()) return null;
   const known = store.get('spotter.pushstate', Notification.permission === 'granted' && store.get('spotter.push', '') ? 'on' : 'off');
-  const b = el('button', { className: known === 'lost' ? 'alarm' : 'secondary', textContent: PUSH_TEXT[known], onclick: enablePush });
+  // Activées : un appui ne refait pas d'abonnement (cela couperait celui que le robot utilise).
+  let state = known;
+  const b = el('button', { className: known === 'lost' ? 'alarm' : 'secondary', textContent: PUSH_TEXT[known],
+    onclick: () => state === 'on' ? toast('Les notifications sont actives sur cet appareil : rien à faire') : enablePush() });
   pushCheck().then(st => {
+    state = st;
     store.set('spotter.pushstate', st);
     b.textContent = PUSH_TEXT[st]; b.className = st === 'lost' ? 'alarm' : 'secondary';
     if (st === 'lost' && !pushWarned) { pushWarned = true; toast('Notifications coupées sur cet appareil : réactive-les en bas de ta liste'); }
