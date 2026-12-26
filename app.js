@@ -6,7 +6,7 @@ const BASE = 'https://globe.adsbexchange.com/?lat=48.8&lon=2.4&zoom=5.5';
 const PATH = {
   plane: 'M21 16v-2l-8-5V3.500a1.500 1.500 0 00-3 0V9l-8 5v2l8-2.500V19l-2 1.500V22l3.500-1 3.500 1v-1.500L13 19v-5.500z',
   star: 'M12 3.500l2.600 5.300 5.900.900-4.200 4.100 1 5.800-5.300-2.800-5.300 2.800 1-5.800-4.200-4.100 5.900-.900z',
-  down: 'M6 9.500l6 6 6-6', right: 'M9 6l6 6-6 6', up: 'M12 19V5M6 11l6-6 6 6', downarrow: 'M12 5v14M6 13l6 6 6-6',
+  grip: 'M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01', down: 'M6 9.500l6 6 6-6', right: 'M9 6l6 6-6 6', up: 'M12 19V5M6 11l6-6 6 6', downarrow: 'M12 5v14M6 13l6 6 6-6',
 };
 const WORD = { a: 'Arrivée', d: 'Départ', g: 'Au sol' };
 const CATS = { mil: ['Militaires', r => r.f & 1], ladd: ['LADD', r => r.f & 8], priv: ['Vols privés', r => r.f & 16], new: ['Nouveaux ici', r => r.n] };
@@ -411,6 +411,66 @@ function planeSheet(p) {
 
 const flying = new Map(); // immat -> position si en vol au dernier relevé
 
+// Ordre au doigt : on attrape une ligne par sa poignée (tout de suite) ou par un appui long (ailleurs sur
+// la ligne, pour garder le défilement normal), et la liste défile seule quand le doigt approche d'un bord.
+function dragSort(list, shown) {
+  let drag = null, press = null;
+  const rows = () => [...list.querySelectorAll('li.order:not(.dragging)')];
+  const place = () => {
+    const after = rows().find(r => { const b = r.getBoundingClientRect(); return drag.y < b.top + b.height / 2; });
+    if (after) { if (drag.ph.nextSibling !== after) after.before(drag.ph); }
+    else { const last = rows().at(-1); if (last && last.nextSibling !== drag.ph) last.after(drag.ph); }
+  };
+  const tick = () => {
+    if (!drag) return;
+    const box = list.getBoundingClientRect(), edge = 80;
+    const v = drag.y < box.top + edge ? -(box.top + edge - drag.y) : drag.y > box.bottom - edge ? drag.y - (box.bottom - edge) : 0;
+    if (v) { list.scrollTop += Math.max(-24, Math.min(24, v / 3)); place(); }
+    requestAnimationFrame(tick);
+  };
+  const block = e => { if (drag) e.preventDefault(); };   // pas de défilement du navigateur pendant le glisser
+  const start = (li, y) => {
+    const r = li.getBoundingClientRect();
+    const ph = el('li', { className: 'order ph' }); ph.style.height = r.height + 'px';
+    li.after(ph);
+    Object.assign(li.style, { position: 'fixed', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', zIndex: 40 });
+    li.classList.add('dragging');
+    drag = { li, ph, y, offset: y - r.top };
+    navigator.vibrate?.(12);
+    document.addEventListener('touchmove', block, { passive: false });
+    requestAnimationFrame(tick);
+  };
+  const move = e => {
+    if (press && !drag) {
+      if (Math.abs(e.clientY - press.y) > 10 || Math.abs(e.clientX - press.x) > 10) { clearTimeout(press.timer); press = null; }
+      return;
+    }
+    if (!drag) return;
+    drag.y = e.clientY; drag.li.style.top = (drag.y - drag.offset) + 'px'; place();
+  };
+  const end = () => {
+    if (press) { clearTimeout(press.timer); press = null; }
+    if (!drag) return;
+    const { li, ph } = drag; drag = null;
+    document.removeEventListener('touchmove', block);
+    li.removeAttribute('style'); li.classList.remove('dragging'); ph.replaceWith(li);
+    const order = [...list.querySelectorAll('li.order')].map(r => shown.find(p => p.reg === r.dataset.reg)).filter(Boolean);
+    const slots = shown.map(p => planes.indexOf(p)).sort((x, y) => x - y);
+    slots.forEach((slot, k) => { planes[slot] = order[k]; });
+    store.set(KEY, planes); renderPlanes();
+  };
+  list.onpointerdown = e => {
+    const li = e.target.closest('li.order');
+    if (!li || e.target.closest('button') || drag) return;
+    try { list.setPointerCapture(e.pointerId); } catch {}
+    if (e.target.closest('.grip')) { e.preventDefault(); start(li, e.clientY); return; }
+    press = { x: e.clientX, y: e.clientY, timer: setTimeout(() => { const p = press; press = null; if (p) start(li, p.y); }, 350) };
+  };
+  list.onpointermove = move;
+  list.onpointerup = list.onpointercancel = end;
+  list.oncontextmenu = e => { if (drag || press) e.preventDefault(); };
+}
+
 let order = store.get('spotter.order', 'mine'), recencyLoad = 0;
 let scope = 'watch';   // 'civ' : onglet Civils
 const isCiv = p => p.list === 'civ';
@@ -486,10 +546,13 @@ function renderPlanes() {
       $('list').querySelector('[data-reg="' + p.reg + '"] button[data-dir="' + dir + '"]:not(:disabled)')?.focus();
     };
     $('list').replaceChildren(...shown.map((p, i) => el('li', { className: 'order', 'data-reg': p.reg },
-      el('span', { className: 'reg', textContent: p.reg }), el('span', { className: 'sub', textContent: CATEGORIES[p.cat] || '' }),
+      el('span', { className: 'grip', 'aria-hidden': 'true' }, icon('grip')),
+      el('span', { className: 'reg', textContent: p.reg }), el('span', { className: 'sub', textContent: isCiv(p) ? p.livery || '' : CATEGORIES[p.cat] || '' }),
       el('button', { className: 'icon', 'data-dir': -1, disabled: i === 0, 'aria-label': 'Monter ' + p.reg, onclick: () => step(p, -1) }, icon('up')),
       el('button', { className: 'icon', 'data-dir': 1, disabled: i === shown.length - 1, 'aria-label': 'Descendre ' + p.reg, onclick: () => step(p, 1) }, icon('downarrow')))),
+      el('li', { className: 'hint' }, el('p', { className: 'help', textContent: 'Glisse un avion avec la poignée (ou un appui long), la liste défile toute seule près des bords.' })),
       el('li', { className: 'export' }, el('button', { className: 'primary', textContent: 'Terminé', onclick: () => { sorting = false; renderPlanes(); } })));
+    dragSort($('list'), shown);
     return;
   }
   if (order === 'recent' && !sorting) {
