@@ -155,8 +155,11 @@ function pickCategory(p, after) {
 }
 
 /* ---------- Vols récents ---------- */
+// Date en toutes lettres, avec l'année seulement si ce n'est pas l'année en cours.
+const dateFr = (d, weekday = true) => d.toLocaleDateString('fr-FR', { ...(weekday ? { weekday: 'long' } : {}), day: 'numeric', month: 'long',
+  ...(d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}) });
 const dayOf = t => { const d = new Date(t * 1000), n = new Date(); const k = x => x.toDateString();
-  return k(d) === k(n) ? 'Aujourd’hui' : k(d) === k(new Date(n - 86400000)) ? 'Hier' : d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }); };
+  return k(d) === k(n) ? 'Aujourd’hui' : k(d) === k(new Date(n - 86400000)) ? 'Hier' : dateFr(d); };
 const company = r => r.al || r.op || (r.c && r.r && r.c.replace(/-/g, '') === r.r.replace(/-/g, '') ? 'Vol privé' : '');
 
 async function shard(prefix) {
@@ -182,7 +185,7 @@ async function eventsOf(p) {
   return ((await pack('hist', hex.slice(0, 2)))[hex] || []).filter(([t]) => t >= since).map(([t, k, d, n]) => ({ t, k, d, n, p }));
 }
 // Mouvement saisi à la main (date seule) : compte à midi ce jour-là face aux mouvements captés.
-const dayWord = t => { const d = dayOf(t); return d === 'Aujourd’hui' ? 'aujourd’hui' : d === 'Hier' ? 'hier' : 'le ' + new Date(t * 1000).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }); };
+const dayWord = t => { const d = dayOf(t); return d === 'Aujourd’hui' ? 'aujourd’hui' : d === 'Hier' ? 'hier' : 'le ' + dateFr(new Date(t * 1000), false); };
 const manualLine = m => (m.k === 'a' ? 'Posé à ' : 'Parti de ') + (m.name ? m.name + ' (' + m.iata + ')' : m.iata) + ' ' + dayWord(m.t) + ', saisi à la main';
 let iataTable = null;
 const iataOf = code => (iataTable ||= getJSON('data/iata.json').catch(() => ({}))).then(t => (t || {})[code]);
@@ -647,7 +650,7 @@ const dayName = t => {
   const diff = Math.round((today - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5);
   if (diff === 0) return 'Aujourd’hui';
   if (diff === 1) return 'Hier';
-  const s = d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  const s = dateFr(d);
   return s[0].toUpperCase() + s.slice(1);
 };
 function eventRow(e, inSheet = false) {
