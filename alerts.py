@@ -1,6 +1,6 @@
 """Alertes : lit la liste dans un dépôt privé, cherche les avions (adsb.lol), ouvre une issue par alerte.
 Le dépôt public ne doit rien afficher de la liste : aucune immat ni code dans les messages du journal."""
-import base64, json, math, os, re, re, sys, time, urllib.error, urllib.parse, urllib.request
+import base64, json, math, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 import collect, push
 
 GAP = 90 * 60     # ancienne mémoire (sans altitude) : au-delà, le prochain signal compte comme un nouveau vol
