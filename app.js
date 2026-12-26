@@ -23,6 +23,7 @@ const store = {
 let planes = store.get(KEY, null);
 if (!Array.isArray(planes)) planes = demo ? demo.saved : [];
 let cat = '', query = '', sorting = false, mode = 'mil', pass = 0;
+let myAirports = store.get('spotter.airports', []);   // liste commune d'aéroports (alertes), pour tous les avions
 const CATEGORIES = { gov: 'Govjet', mil: 'Militaire', biz: 'Bizjet', civ: 'Civil', cargo: 'Cargo', other: 'Autre' };
 const shardCache = new Map(); // vols récents, par début de code transpondeur
 const liveCache = new Map();  // avions en vol au dernier relevé, idem
@@ -285,7 +286,7 @@ function historyBlock(events) {
 
 function planeSheet(p) {
   const fact = (k, v) => v ? el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v })) : null;
-  const facts = el('dl', { className: 'facts' }, ...(isCiv(p) ? [fact('Livrée', p.livery || 'Non nommée'), fact('Alerte vers', p.airports?.length ? p.airports.join(', ') : 'Aucun aéroport : alerte à l’entrée en France')] : [fact('Catégorie', CATEGORIES[p.cat] || 'Non classé')]));
+  const facts = el('dl', { className: 'facts' }, ...(isCiv(p) ? [fact('Livrée', p.livery || 'Non nommée'), fact('Alerte vers', [...new Set([...myAirports, ...(p.airports || [])])].join(', ') || 'Aucun aéroport : alerte à l’entrée en France')] : [fact('Catégorie', CATEGORIES[p.cat] || 'Non classé')]));
   // Code transpondeur modifiable : utile quand les bases ne connaissent pas encore une immatriculation.
   const codeInput = el('input', { className: 'field', value: (p.hex || '').toUpperCase(), maxLength: 6, placeholder: 'Ex. 06A3D5', autocapitalize: 'characters', 'aria-label': 'Code transpondeur de ' + p.reg });
   codeInput.onchange = () => {
@@ -428,6 +429,14 @@ function airportsField(initial) {
   input.oninput = check; check();
   return { input, hint, codes: () => parseCodes(input.value) };
 }
+function editMyAirports() {
+  const f = airportsField(myAirports);
+  const form = el('form', {}, f.input, f.hint, el('button', { className: 'primary wide', textContent: 'Enregistrer' }),
+    el('p', { className: 'help', textContent: 'Vaut pour tous tes avions, civils et Mes avions. Un civil peut avoir en plus ses propres aéroports. Pense à « Envoyer ma liste au robot » ensuite.' }));
+  form.onsubmit = e => { e.preventDefault(); myAirports = f.codes(); store.set('spotter.airports', myAirports); close(); refresh(); toast('Tes aéroports sont enregistrés'); };
+  open('Mes aéroports', form);
+  f.input.focus();
+}
 function editAirports(p) {
   const f = airportsField(p.airports);
   const form = el('form', {}, f.input, f.hint, el('button', { className: 'primary wide', textContent: 'Enregistrer' }),
@@ -492,7 +501,7 @@ function renderPlanes() {
         el('span', {}, el('span', { className: 'reg', textContent: p.reg }), isCiv(p) && livery(p) ? el('span', { className: 'livery', textContent: livery(p) }) : '', sub), icon('right')),
       el('div', { className: 'quick' },
         isCiv(p) ? el('button', { className: 'chip', onclick: () => editLivery(p) }, p.livery ? 'Livrée' : 'Nommer la livrée', icon('down')) : null,
-        isCiv(p) ? el('button', { className: 'chip', onclick: () => editAirports(p) }, p.airports?.length ? 'Aéroports (' + p.airports.length + ')' : 'Choisir des aéroports', icon('down'))
+        isCiv(p) ? el('button', { className: 'chip', onclick: () => editAirports(p) }, p.airports?.length ? 'Ses aéroports (' + p.airports.length + ')' : 'Ajouter ses aéroports', icon('down'))
           : el('button', { className: 'chip', onclick: () => pickCategory(p) }, CATEGORIES[p.cat] || 'Choisir une catégorie', icon('down')),
         el('button', { className: 'chip', textContent: 'Radar', onclick: () => { view('radar'); locate(p.reg, p.hex); } })));
   });
@@ -501,7 +510,9 @@ function renderPlanes() {
     ? q ? empty('Aucun avion trouvé', 'Aucune immatriculation de ta liste ne contient « ' + query + ' »' + (cat ? ' avec ce filtre' : '') + '.')
     : empty(cat === 'air' ? 'Aucun avion en vol' : 'Aucun avion dans cette catégorie', cat === 'air' ? 'Aucun de tes avions n’a été vu en vol au dernier relevé.' : 'Change de filtre pour voir les autres.')
     : empty('Aucun avion', 'Ajoute une immatriculation pour suivre ses vols et le voir sur le radar.', el('button', { className: 'primary', textContent: 'Ajouter un avion', onclick: addSheet })));
-  if (planes.length) items.push(el('li', { className: 'export' }, el('button', { className: 'secondary', textContent: 'Envoyer ma liste au robot', onclick: copyList }), pushState()));
+  if (planes.length) items.push(el('li', { className: 'export' },
+    el('button', { className: 'secondary', textContent: myAirports.length ? 'Mes aéroports : ' + myAirports.join(', ') : 'Choisir mes aéroports', onclick: editMyAirports }),
+    el('button', { className: 'secondary', textContent: 'Envoyer ma liste au robot', onclick: copyList }), pushState()));
   $('list').replaceChildren(...items);
 }
 // Met à jour qui est en vol, puis redessine seulement si quelque chose a changé.
@@ -574,7 +585,7 @@ const REPO = 'gwendix44-dev/alertes';
 async function copyList() {
   await Promise.all(planes.map(hexOf));
   store.set(KEY, planes);
-  const text = planes.map(p => [p.reg, p.hex ? p.hex.toUpperCase() : '', isCiv(p) ? 'CIVIL' : '', isCiv(p) ? (p.airports || []).join(',') : ''].filter(Boolean).join(' ')).join('\n') + '\n';
+  const text = (myAirports.length ? 'AEROPORTS ' + myAirports.join(',') + '\n' : '') + planes.map(p => [p.reg, p.hex ? p.hex.toUpperCase() : '', isCiv(p) ? 'CIVIL' : '', isCiv(p) ? (p.airports || []).join(',') : ''].filter(Boolean).join(' ')).join('\n') + '\n';
   const name = 'listes/' + new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + '.txt';
   const url = 'https://github.com/' + REPO + '/new/main?filename=' + encodeURIComponent(name) + '&value=' + encodeURIComponent(text);
   open('Envoyer ma liste au robot',

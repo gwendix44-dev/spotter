@@ -97,16 +97,23 @@ def latest_list():
             raise
     return read("liste.txt")[0]
 
-CIVIL = {}   # avions civils décorés (onglet « Civils ») -> codes IATA des aéroports choisis
+CIVIL = {}   # avions civils décorés (onglet « Civils ») -> codes IATA des aéroports choisis pour cet avion
+AIRPORTS = set()   # liste commune (ligne « AEROPORTS NTE CDG ») : vaut pour tous les avions
+
+def airports_for(reg):
+    return CIVIL.get(reg, set()) | AIRPORTS
 
 def parse(text):
     """Une ligne par avion : « F-RARF », « F-RARF 3B76AE » ou « F-HPJE 39BDA4 CIVIL NTE,CDG » (civil et ses
     aéroports choisis). # pour un commentaire."""
     out = {}
-    CIVIL.clear()
+    CIVIL.clear(); AIRPORTS.clear()
     for line in text.splitlines():
         parts = line.split("#")[0].upper().replace(",", " ").split()
         if not parts: continue
+        if parts[0] == "AEROPORTS":
+            AIRPORTS.update(t for t in parts[1:] if len(t) == 3 and t.isalnum())
+            continue
         code = parts[1].lower() if len(parts) > 1 and len(parts[1]) == 6 and all(c in "0123456789ABCDEF" for c in parts[1]) else ""
         out[parts[0]] = code
         if "CIVIL" in parts[1:]:
@@ -280,7 +287,7 @@ def next_stop(world, route, mem, ac):
 
 def heading_to(world, reg, ac, mem):
     """L'avion civil va-t-il vers un des aéroports choisis ? (liaison de l'indicatif vérifiée, sinon approche)"""
-    wanted = {world.iata(c) for c in CIVIL.get(reg, ())} - {None}
+    wanted = {world.iata(c) for c in airports_for(reg)} - {None}
     if not wanted or ac.get("lat") is None: return None
     call = (ac.get("flight") or "").strip()
     route = world.routes.get(call)
@@ -424,8 +431,8 @@ def main():
         old = json.loads(json.dumps(memory.get(reg, {})))
         mem = memory.setdefault(reg, {})
         alerts_now = decide(reg, ac, mem, now)
-        # Civil vers un de ses aéroports : une alerte par vol, dès que la destination est connue.
-        if CIVIL.get(reg) and isinstance(ac.get("alt_baro"), (int, float)) and mem.get("air") and not mem.get("dn"):
+        # Vers un des aéroports choisis (liste commune, ou propres à un civil) : une alerte par vol.
+        if airports_for(reg) and isinstance(ac.get("alt_baro"), (int, float)) and mem.get("air") and not mem.get("dn"):
             if world is None:
                 world, seen = load_world(), load_seen()
             if world and not mem.get("from"):
@@ -449,7 +456,7 @@ def main():
                 mem["from"] = departure(world, mem)
                 if mem["from"]: mem["fn"] = place(world, mem["from"])
             title, body = message(reg, ac, kind, near, world, seen, now, mem)
-            if reg in CIVIL and (kind == "vol" or (kind == "france" and CIVIL[reg])):
+            if reg in CIVIL and (kind == "vol" or (kind == "france" and airports_for(reg))):
                 # Avion civil : pas de notification au décollage (ni à l'entrée en France s'il a des aéroports
                 # choisis), mais le mouvement reste dans l'historique.
                 line = next((l for l in body.split("\n") if l.startswith(("Liaison", "Aéroport de décollage"))), "")
