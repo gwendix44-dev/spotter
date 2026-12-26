@@ -18,8 +18,17 @@
   <button data-view="planes" aria-current="page"><svg viewBox="0 0 24 24"><path d="M6 3.500h12v17l-6-4-6 4z"/></svg>Mes avions</button>
   <button data-view="civils"><svg viewBox="0 0 24 24"><rect x="3.500" y="6" width="17" height="13" rx="2"/><circle cx="12" cy="12.500" r="3.500"/><path d="M8.500 6l1.500-2.500h4L15.500 6"/></svg>Civils</button>
   <button data-view="radar"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4.500"/><path d="M12 12l6-6"/></svg>Radar</button>
+  <button data-view="airports"><svg viewBox="0 0 24 24"><path d="M3 20h18"/><path d="M5 20V9l7-4 7 4v11"/><path d="M9 20v-5h6v5"/><path d="M12 5V3"/></svg>Aéroports</button>
   <button data-view="history"><svg viewBox="0 0 24 24"><path d="M3.500 12a8.500 8.500 0 1 0 2.500-6"/><path d="M3 4v4.500h4.500"/><path d="M12 7.500V12l3 2"/></svg>Historique</button>
 </nav>
+
+<main id="airports" hidden>
+  <header class="bar">
+    <h1 class="title">Mes aéroports</h1>
+    <button class="primary" id="addapt"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Aéroport</button>
+  </header>
+  <ul id="alist" class="scroll"></ul>
+</main>
 
 <main id="history" hidden>
   <header class="bar">

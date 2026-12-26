@@ -510,9 +510,7 @@ function renderPlanes() {
     ? q ? empty('Aucun avion trouvé', 'Aucune immatriculation de ta liste ne contient « ' + query + ' »' + (cat ? ' avec ce filtre' : '') + '.')
     : empty(cat === 'air' ? 'Aucun avion en vol' : 'Aucun avion dans cette catégorie', cat === 'air' ? 'Aucun de tes avions n’a été vu en vol au dernier relevé.' : 'Change de filtre pour voir les autres.')
     : empty('Aucun avion', 'Ajoute une immatriculation pour suivre ses vols et le voir sur le radar.', el('button', { className: 'primary', textContent: 'Ajouter un avion', onclick: addSheet })));
-  if (planes.length) items.push(el('li', { className: 'export' },
-    el('button', { className: 'secondary', textContent: myAirports.length ? 'Mes aéroports : ' + myAirports.join(', ') : 'Choisir mes aéroports', onclick: editMyAirports }),
-    el('button', { className: 'secondary', textContent: 'Envoyer ma liste au robot', onclick: copyList }), pushState()));
+  if (planes.length) items.push(el('li', { className: 'export' }, el('button', { className: 'secondary', textContent: 'Envoyer ma liste au robot', onclick: copyList }), pushState()));
   $('list').replaceChildren(...items);
 }
 // Met à jour qui est en vol, puis redessine seulement si quelque chose a changé.
@@ -745,15 +743,102 @@ async function renderHistory() {
   list.replaceChildren(...items);
 }
 
+/* ---------- Mes aéroports ---------- */
+// Passages de tes avions (civils et Mes avions) par aéroport : décollages et atterrissages relevés par le robot
+// (30 jours), vols captés en Europe de l'Ouest (hier et aujourd'hui), annonces « vers mes aéroports » et saisies.
+const PASS = { arr: 'Arrivée', dep: 'Départ', next: 'Annoncé vers cet aéroport' };
+async function passages(icaos) {
+  await Promise.all(planes.map(hexOf));
+  const out = new Map(icaos.map(c => [c, []]));
+  const codesIn = s => [...(s || '').matchAll(/\(([A-Z0-9]{4})\)/g)].map(m => m[1]);
+  const add = (code, item) => { if (code && out.has(code)) out.get(code).push(item); };
+  await Promise.all(planes.map(async p => {
+    const [events, moves] = await Promise.all([eventsOf(p), movesOf(p).catch(() => [])]);
+    for (const e of events) {
+      const c = codesIn(e.d);
+      if (e.k === 'vol' || e.k === 'dest' && c.length > 1) add(c[0], { t: e.t, k: 'dep', p });
+      if (e.k === 'pose') add(c[0], { t: e.t, k: 'arr', p });
+      if (e.k === 'dest') add(c[c.length - 1], { t: e.t, k: 'next', p });
+    }
+    for (const m of moves || []) add(m.ap, { t: m.t, k: m.k === 'a' ? 'arr' : 'dep', p });
+    if (p.manual) { const ia = await iataOf(p.manual.iata); if (ia) add(ia[0], { t: p.manual.t, k: p.manual.k === 'a' ? 'arr' : 'dep', p, manual: true }); }
+  }));
+  // Un même passage vu par deux sources (robot et relevé en Europe) n'apparaît qu'une fois.
+  for (const [code, list] of out) {
+    list.sort((a, b) => b.t - a.t);
+    out.set(code, list.filter((x, i) => !list.slice(0, i).some(y => y.p === x.p && y.k === x.k && Math.abs(y.t - x.t) < 45 * 60)));
+  }
+  return out;
+}
+const passLine = x => PASS[x.k] + ' de ' + x.p.reg + ', ' + when(x.t) + (x.manual ? ' (saisi)' : '');
+async function renderAirports() {
+  const list = $('alist');
+  if (!myAirports.length) {
+    list.replaceChildren(empty('Aucun aéroport', 'Ajoute les aéroports où tu photographies : alerte quand un de tes avions part vers l’un d’eux, et historique de leurs passages.',
+      el('button', { className: 'primary', textContent: 'Ajouter un aéroport', onclick: addAirport })));
+    return;
+  }
+  if (!list.children.length || list.querySelector('.empty')) list.replaceChildren(el('li', { className: 'hour', textContent: 'Chargement…' }));
+  const infos = await Promise.all(myAirports.map(iataOf));
+  const icaos = infos.map(i => i?.[0]).filter(Boolean);
+  const pass = await passages(icaos);
+  const since = Date.now() / 1000 - 30 * 86400;
+  list.replaceChildren(...myAirports.map((code, i) => {
+    const info = infos[i], items = (info && pass.get(info[0]) || []).filter(x => x.t >= since);
+    return el('li', { className: 'card apt' },
+      el('button', { className: 'open', onclick: () => airportSheet(code, info, items) },
+        el('span', {}, el('span', { className: 'reg', textContent: info ? info[1] : code }),
+          el('span', { className: 'livery', textContent: code + (info ? ' · ' + info[0] : ' · code inconnu') }),
+          el('span', { className: 'sub', textContent: items.length ? items.length + (items.length > 1 ? ' passages' : ' passage') + ' sur 30 jours. Dernier : ' + passLine(items[0]) : 'Aucun passage de tes avions sur 30 jours' })),
+        icon('right')));
+  }), el('li', { className: 'export' }, el('p', { className: 'help', textContent: 'Alerte quand un de tes avions part vers un de ces aéroports. Après une modification, pense à « Envoyer ma liste au robot ».' }),
+    el('button', { className: 'secondary', textContent: 'Envoyer ma liste au robot', onclick: copyList })));
+}
+function airportSheet(code, info, items) {
+  const rows = []; let day = '';
+  for (const x of items) {
+    const d = dayName(x.t);
+    if (d !== day) { day = d; rows.push(el('li', { className: 'hour', textContent: d })); }
+    rows.push(el('li', { className: 'strip ev k-' + (x.k === 'arr' ? 'pose' : x.k === 'dep' ? 'vol' : 'france') },
+      el('span', { className: 'edge' }),
+      el('button', { className: 'body', onclick: () => planeSheet(x.p) },
+        el('span', { className: 'time' }, el('b', { textContent: hm(x.t) })),
+        el('span', { className: 'main' },
+          el('span', { className: 'top' }, el('span', { className: 'reg', textContent: x.p.reg }), el('span', { className: 'type', textContent: PASS[x.k] })),
+          el('span', { className: 'rest' }, el('span', { className: 'sub' }, el('span', { textContent: [isCiv(x.p) ? livery(x.p) || 'Civil' : CATEGORIES[x.p.cat] || '', x.manual ? 'saisi à la main' : ''].filter(Boolean).join(' · ') })))))));
+  }
+  open((info ? info[1] : code) + ' (' + code + ')',
+    rows.length ? el('ul', { className: 'hrows' }, ...rows) : el('p', { className: 'help', textContent: 'Aucun passage de tes avions sur 30 jours. Les passages viennent du robot (décollages, atterrissages, annonces), des vols captés en Europe de l’Ouest et de tes saisies.' }),
+    el('button', { className: 'secondary wide', textContent: 'Retirer cet aéroport', onclick: () => {
+      myAirports = myAirports.filter(c => c !== code); store.set('spotter.airports', myAirports); close(); renderAirports();
+      toast(code + ' retiré : envoie ta liste au robot');
+    } }));
+}
+function addAirport() {
+  const f = airportsField([]);
+  const form = el('form', {}, f.input, f.hint, el('button', { className: 'primary wide', textContent: 'Ajouter' }));
+  form.onsubmit = e => {
+    e.preventDefault();
+    const codes = f.codes().filter(c => !myAirports.includes(c));
+    if (!codes.length) { close(); return; }
+    myAirports = [...myAirports, ...codes]; store.set('spotter.airports', myAirports); close(); renderAirports();
+    toast(codes.join(', ') + ' ajouté : envoie ta liste au robot');
+  };
+  open('Ajouter un aéroport', form);
+  f.input.focus();
+}
+$('addapt').onclick = addAirport;
+
 /* ---------- Navigation ---------- */
 function view(name) {
   if (name === 'civils' || name === 'planes') { scope = name === 'civils' ? 'civ' : 'watch'; cat = ''; query = ''; if ($('find')) $('find').value = ''; }
   const shown = name === 'civils' ? 'planes' : name;
-  for (const n of ['radar', 'planes', 'history']) $(n).hidden = n !== shown;
+  for (const n of ['radar', 'planes', 'airports', 'history']) $(n).hidden = n !== shown;
   all('nav button').forEach(b => b.dataset.view === name ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   if (name === 'radar' && !$('map').getAttribute('src') && mode === 'mil') radar('mil');
   if (shown === 'planes') renderPlanes();
   if (name === 'history') renderHistory();
+  if (name === 'airports') renderAirports();
 }
 
 all('nav button').forEach(b => b.onclick = () => view(b.dataset.view));
