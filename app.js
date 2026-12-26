@@ -181,6 +181,12 @@ async function eventsOf(p) {
   const since = Date.now() / 1000 - 30 * 86400;
   return ((await pack('hist', hex.slice(0, 2)))[hex] || []).filter(([t]) => t >= since).map(([t, k, d, n]) => ({ t, k, d, n, p }));
 }
+// Mouvement saisi à la main (date seule) : compte à midi ce jour-là face aux mouvements captés.
+const dayWord = t => { const d = dayOf(t); return d === 'Aujourd’hui' ? 'aujourd’hui' : d === 'Hier' ? 'hier' : 'le ' + new Date(t * 1000).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }); };
+const manualLine = m => (m.k === 'a' ? 'Posé à ' : 'Parti de ') + (m.name ? m.name + ' (' + m.iata + ')' : m.iata) + ' ' + dayWord(m.t) + ', saisi à la main';
+let iataTable = null;
+const iataOf = code => (iataTable ||= getJSON('data/iata.json').catch(() => ({}))).then(t => (t || {})[code]);
+
 // Moment lisible : « il y a 2 h 05 » si récent, sinon « hier à 13:32 », « mardi 23 décembre à 02:36 ».
 const when = t => Date.now() / 1000 - t < 6 * 3600 ? ago(t) : dayOf(t).toLowerCase() + ' à ' + hm(t);
 // Dernière chose connue d'un avion qui n'est pas en vol, toutes sources confondues : dernier état publié par
@@ -208,6 +214,7 @@ async function statusOf(p) {
   const m = moves?.[moves.length - 1];
   if (m) found.push({ t: m.t, text: (m.k === 'a' ? 'Posé à ' : 'Parti de ') + (m.an || m.ap) + ', ' + when(m.t) });
   if (landedLine(p)) found.push({ t: p.landed.t, text: landedLine(p) });
+  if (p.manual) found.push({ t: p.manual.t, text: manualLine(p.manual) });
   const best = found.sort((a, b) => b.t - a.t)[0] || { t: 0, text: 'Pas capté depuis le début du suivi : transpondeur coupé ou hors couverture' };
   statusCache.set(p.reg, best);
   return best;
@@ -303,7 +310,41 @@ function planeSheet(p) {
     apt.focus();
   };
   const landButton = () => el('button', { className: 'secondary wide', textContent: 'S’est posé', onclick: landForm });
-  open(p.reg, shot(p.reg), facts, landBox,
+  // Dernière activité saisie à la main, quand l'appli ne l'a pas captée.
+  const activityForm = () => {
+    let kind = p.manual?.k || 'a';
+    const seg = el('div', { className: 'two', role: 'group', 'aria-label': 'Type de mouvement' });
+    const pick = () => seg.replaceChildren(...[['a', 'Atterrissage'], ['d', 'Décollage']].map(([k, n]) =>
+      el('button', { className: 'chip toggle', 'aria-pressed': String(kind === k), textContent: n, onclick: () => { kind = k; pick(); } })));
+    pick();
+    const code = el('input', { className: 'field', placeholder: 'Code IATA de l’aéroport, ex. GVA', maxLength: 3, autocapitalize: 'characters', value: p.manual?.iata || '', 'aria-label': 'Code IATA de l’aéroport' });
+    const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+    const date = el('input', { className: 'field', type: 'date', max: today, value: p.manual ? new Date(p.manual.t * 1000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10) : today, 'aria-label': 'Date du mouvement' });
+    const hint = el('p', { className: 'help', textContent: '' });
+    code.oninput = () => {
+      code.value = code.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      hint.textContent = '';
+      if (code.value.length === 3) iataOf(code.value).then(a => { if (code.value.length === 3) hint.textContent = a ? a[1] + ' (' + a[0] + ')' : 'Code inconnu : il sera enregistré tel quel.'; });
+    };
+    if (code.value) code.oninput();
+    const save = el('button', { className: 'primary', textContent: 'Enregistrer', onclick: async () => {
+      if (code.value.length !== 3) { toast('Le code IATA compte 3 caractères, ex. GVA'); code.focus(); return; }
+      if (!date.value) { toast('Choisis la date du mouvement'); date.focus(); return; }
+      const [y, mo, d] = date.value.split('-').map(Number);
+      const a = await iataOf(code.value);
+      p.manual = { k: kind, iata: code.value, name: a ? a[1] : '', t: Math.round(new Date(y, mo - 1, d, 12).getTime() / 1000) };
+      store.set(KEY, planes); statusCache.delete(p.reg); recencyLoad = 0;
+      renderPlanes(); planeSheet(p); toast('Dernière activité enregistrée');
+    } });
+    activityBox.replaceChildren(el('p', { className: 'group', textContent: 'Dernière activité' }), seg, code, hint, date,
+      el('div', { className: 'two' }, save, el('button', { className: 'secondary', textContent: 'Annuler', onclick: () => activityBox.replaceChildren(activityButtons()) })));
+    code.focus();
+  };
+  const activityButtons = () => el('div', { className: p.manual ? 'two' : '' },
+    el('button', { className: 'secondary wide', textContent: p.manual ? 'Modifier la dernière activité' : 'Saisir la dernière activité', onclick: activityForm }),
+    p.manual ? el('button', { className: 'secondary', textContent: 'Effacer', onclick: () => { delete p.manual; store.set(KEY, planes); statusCache.delete(p.reg); recencyLoad = 0; renderPlanes(); planeSheet(p); } }) : '');
+  const activityBox = el('div', { className: 'landbox' });
+  open(p.reg, shot(p.reg), facts, landBox, activityBox,
     el('h3', { className: 'section', textContent: 'Sur le radar ADS-B Exchange' }), mini,
     el('p', { className: 'help', textContent: 'Historique du jour de l’avion, avec sa position s’il vole en ce moment.' }),
     el('button', { className: 'secondary wide', textContent: 'Changer la catégorie', onclick: () => pickCategory(p, () => planeSheet(p)) }),
@@ -321,8 +362,9 @@ function planeSheet(p) {
       if (v.from) facts.prepend(el('div', { className: 'flying' }, el('dt', { textContent: 'Décollage' }), el('dd', { textContent: v.from })));
       facts.prepend(el('div', { className: 'flying' }, el('dt', { textContent: 'Statut' }), el('dd', { textContent: airLine(v) + (v.lost ? '. Hors couverture : supposé en vol jusqu’à 1 h sans signal.' : '') })));
       landBox.replaceChildren(landButton());
-    } else if (landedLine(p)) {
-      facts.prepend(el('div', {}, el('dt', { textContent: 'Statut' }), el('dd', { textContent: landedLine(p) })));
+    } else {
+      activityBox.replaceChildren(activityButtons());
+      statusOf(p).then(st => { if ($('sheet').open && $('stitle').textContent === p.reg && st.t) facts.prepend(el('div', {}, el('dt', { textContent: 'Dernier mouvement' }), el('dd', { textContent: st.text }))); });
     }
   });
   movesOf(p).then(moves => {
@@ -333,7 +375,7 @@ function planeSheet(p) {
     if (!moves.length) {
       Promise.all([eventsOf(p), statusOf(p)]).then(([events, st]) => {
         if (!$('sheet').open || $('stitle').textContent !== p.reg) return;
-        box.replaceChildren(el('p', { className: 'help', textContent: 'Dernier mouvement connu : ' + st.text[0].toLowerCase() + st.text.slice(1) + '.' }), ...historyBlock(events));
+        box.replaceChildren(...(st.t ? [] : [el('p', { className: 'help', textContent: st.text + '.' })]), ...historyBlock(events));
       });
       return;
     }

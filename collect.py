@@ -554,6 +554,13 @@ def main():
     with open(os.path.join(OUT, "state.json"), "w") as f:
         json.dump(state, f, separators=(",", ":"))
     n = export(world, state, now, covered)
+    # Codes IATA -> nom court et code OACI, pour la saisie manuelle d'un mouvement dans l'appli.
+    iata = {}
+    for code, (name, town, ia, country) in world.names.items():
+        if ia and re.fullmatch(r"[A-Z0-9]{3}", ia) and (ia not in iata or code[:1] != "K"):
+            iata[ia] = [code, world.short(code) or name]
+    with open(os.path.join(OUT, "iata.json"), "w") as f:
+        json.dump(iata, f, ensure_ascii=False, separators=(",", ":"))
     live({h: [now, v[1], v[2]] for h, v in far.items()}, merge=True)
     print(f"{len(covered)}/{len(ZONES)} zones, {len(seen)} avions, {len(state['ev'])} mouvements sur 24 h, {n} aéroports")
 
