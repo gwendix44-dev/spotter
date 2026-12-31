@@ -1,6 +1,6 @@
 """Alertes : lit la liste dans un dépôt privé, cherche les avions (adsb.lol), ouvre une issue par alerte.
 Le dépôt public ne doit rien afficher de la liste : aucune immat ni code dans les messages du journal."""
-import base64, json, math, os, re, sys, time, urllib.error, urllib.parse, urllib.request
+import base64, json, math, zlib, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 import collect, push
 
 GAP = 90 * 60     # ancienne mémoire (sans altitude) : au-delà, le prochain signal compte comme un nouveau vol
@@ -96,12 +96,25 @@ def profiles():
         if e.code != 404: raise
         return [""]
 
+def unpack(text):
+    """Liste compacte d'un ami (« Z1: » + deflate en base64url), pour tenir dans un message Instagram."""
+    text = text.strip()
+    if not text.startswith("Z1:"): return text
+    b = text[3:]
+    return zlib.decompress(base64.urlsafe_b64decode(b + "=" * (-len(b) % 4)), -15).decode("utf-8")
+
 def latest_list():
-    """La liste la plus récente : dernier fichier du dossier listes/ (envoyé depuis l'appli), sinon liste.txt."""
+    """La liste la plus récente : dernier fichier du dossier listes/ (envoyé depuis l'appli), sinon liste.txt.
+    Une liste en plusieurs liens (« <date>-1-3.txt »…) ne compte qu'une fois toutes ses parties validées."""
     try:
         files = sorted(f["name"] for f in gh("GET", "/contents/" + PREFIX + "listes") if f["name"].endswith(".txt"))
-        if files:
-            return read(PREFIX + "listes/" + files[-1])[0]
+        for name in reversed(files):
+            m = re.match(r"(.+)-(\d+)-(\d+)\.txt$", name)
+            if not m:
+                return unpack(read(PREFIX + "listes/" + name)[0])
+            parts = [f"{m[1]}-{i}-{m[3]}.txt" for i in range(1, int(m[3]) + 1)]
+            if all(p in files for p in parts):
+                return unpack("".join(read(PREFIX + "listes/" + p)[0].strip() for p in parts))
     except urllib.error.HTTPError as e:
         if e.code != 404:
             raise

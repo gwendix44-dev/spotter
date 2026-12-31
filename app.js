@@ -628,10 +628,10 @@ async function enablePush() {
 // Un appareil déjà abonné chez le propriétaire est reconnu sans question.
 // Abonné avant l'arrivée des profils amis (31/12 19 h) : forcément le propriétaire. Après, l'appli demande.
 const OWNER = !!store.get('spotter.push', '') && store.get('spotter.pushsent', 0) < Date.UTC(2026, 11, 31, 18);
-function toRobot(title, name, value, ownerText, friendText, done) {
+function toRobot(title, name, value, ownerText, friendText, done, pack) {
   const who = store.get('spotter.role', '') || (OWNER ? 'moi' : '');
   if (!who) {
-    const pick = r => { store.set('spotter.role', r); close(); toRobot(title, name, value, ownerText, friendText, done); };
+    const pick = r => { store.set('spotter.role', r); close(); toRobot(title, name, value, ownerText, friendText, done, pack); };
     open('Qui gère le robot ?',
       el('p', { className: 'prose', textContent: 'Les alertes passent par un robot sur GitHub. Il est à toi, ou quelqu’un t’a partagé Spotter ?' }),
       el('button', { className: 'primary wide', textContent: 'Quelqu’un me l’a partagé', onclick: () => pick('ami-' + Math.random().toString(36).slice(2, 8)) }),
@@ -639,22 +639,37 @@ function toRobot(title, name, value, ownerText, friendText, done) {
     return;
   }
   const friend = who !== 'moi';
-  const url = 'https://github.com/' + REPO + '/new/main?filename=' + encodeURIComponent((friend ? 'amis/' + who + '/' : '') + name) + '&value=' + encodeURIComponent(value);
+  const link = (file, v) => 'https://github.com/' + REPO + '/new/main?filename=' + encodeURIComponent((friend ? 'amis/' + who + '/' : '') + file) + '&value=' + encodeURIComponent(v);
   if (!friend) {
     open(title, el('p', { className: 'prose', textContent: ownerText }),
-      el('a', { className: 'primary wide', href: url, target: '_blank', rel: 'noopener', textContent: 'Ouvrir GitHub', onclick: () => { close(); done?.(); } }));
+      el('a', { className: 'primary wide', href: link(name, value), target: '_blank', rel: 'noopener', textContent: 'Ouvrir GitHub', onclick: () => { close(); done?.(); } }));
     return;
   }
-  const send = async () => {
-    try { await navigator.share({ title: 'Spotter : ' + title, text: 'À valider sur GitHub (« Commit changes ») :', url }); }
-    catch (e) {
-      if (e.name === 'AbortError') return;
-      try { await navigator.clipboard.writeText(url); toast('Lien copié : colle-le dans ton message'); } catch (e2) { toast('Partage impossible sur ce navigateur'); return; }
-    }
-    close(); done?.();
-  };
-  open(title, el('p', { className: 'prose', textContent: friendText }),
-    el('button', { className: 'primary wide', textContent: 'Envoyer le lien', onclick: send }));
+  // Instagram coupe les messages longs (1000 caractères) : liste compactée, et coupée en plusieurs liens s'il le faut.
+  (pack ? pack(value) : Promise.resolve(value)).then(v => {
+    const max = 600, n = Math.ceil(v.length / max);
+    const urls = n < 2 || !pack ? [link(name, v)]
+      : Array.from({ length: n }, (_, i) => link(name.replace(/\.txt$/, '-' + (i + 1) + '-' + n + '.txt'), v.slice(i * max, (i + 1) * max)));
+    const left = new Set(urls.keys());
+    const send = async (i, b) => {
+      try { await navigator.share({ text: 'Spotter, à valider sur GitHub (« Commit changes ») : ' + urls[i] }); }
+      catch (e) {
+        if (e.name === 'AbortError') return;
+        try { await navigator.clipboard.writeText(urls[i]); toast('Lien copié : colle-le dans ton message'); } catch (e2) { toast('Partage impossible sur ce navigateur'); return; }
+      }
+      left.delete(i); b.textContent = '✓ Lien ' + (urls.length > 1 ? (i + 1) + '/' + urls.length + ' ' : '') + 'envoyé';
+      if (!left.size) { close(); done?.(); }
+    };
+    open(title, el('p', { className: 'prose', textContent: friendText + (urls.length > 1 ? ' Envoie les ' + urls.length + ' liens, un par message.' : '') }),
+      ...urls.map((u, i) => { const b = el('button', { className: 'primary wide', textContent: 'Envoyer le lien' + (urls.length > 1 ? ' ' + (i + 1) + '/' + urls.length : ''), onclick: () => send(i, b) }); return b; }));
+  });
+}
+// Liste d'un ami : sans les codes transpondeurs (le robot les retrouve), compressée pour tenir dans un message.
+async function packList(text) {
+  const plain = text.split('\n').map(l => l.replace(/ [0-9A-F]{6}(?= |$)/, '')).join('\n');
+  const z = new Uint8Array(await new Response(new Blob([plain]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+  let s = ''; for (const c of z) s += String.fromCharCode(c);
+  return 'Z1:' + btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 // État réel des notifications : le robot publie les empreintes des appareils abonnés ; si celui-ci n'y
 // figure plus (abonnement coupé par Chrome), l'appli le signale au lieu d'afficher « activées ».
@@ -698,7 +713,7 @@ async function copyList() {
   const name = 'listes/' + new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + '.txt';
   toRobot('Envoyer ma liste au robot', name, text,
     'GitHub va s’ouvrir avec ta liste déjà remplie (' + planes.length + ' avions). Appuie sur « Commit changes » deux fois, et c’est tout : le robot l’utilise au relevé suivant pour le statut « En vol » partout dans le monde et pour les alertes.',
-    'Ta liste est prête (' + planes.length + ' avions). Envoie le lien à la personne qui t’a partagé Spotter : dès qu’elle l’aura validé, le robot suivra tes avions (statut « En vol » partout dans le monde et alertes). À refaire après chaque changement de ta liste.');
+    'Ta liste est prête (' + planes.length + ' avions). Envoie le lien à la personne qui t’a partagé Spotter : dès qu’elle l’aura validé, le robot suivra tes avions (statut « En vol » partout dans le monde et alertes). À refaire après chaque changement de ta liste.', null, packList);
 }
 
 /* ---------- Radar ---------- */
