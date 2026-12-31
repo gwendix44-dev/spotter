@@ -626,7 +626,8 @@ async function enablePush() {
 // Qui valide les fichiers du robot : le propriétaire du dépôt « alertes » (GitHub s'ouvre), ou un ami
 // à qui Spotter a été partagé (il envoie au propriétaire un lien GitHub déjà rempli, dans son dossier amis/<id>/).
 // Un appareil déjà abonné chez le propriétaire est reconnu sans question.
-const OWNER = !!store.get('spotter.push', '');   // relevé au lancement, avant tout nouvel abonnement
+// Abonné avant l'arrivée des profils amis (31/12 19 h) : forcément le propriétaire. Après, l'appli demande.
+const OWNER = !!store.get('spotter.push', '') && store.get('spotter.pushsent', 0) < Date.UTC(2026, 11, 31, 18);
 function toRobot(title, name, value, ownerText, friendText, done) {
   const who = store.get('spotter.role', '') || (OWNER ? 'moi' : '');
   if (!who) {
