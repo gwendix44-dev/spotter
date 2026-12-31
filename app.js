@@ -664,10 +664,10 @@ function toRobot(title, name, value, ownerText, friendText, done, pack) {
       ...urls.map((u, i) => { const b = el('button', { className: 'primary wide', textContent: 'Envoyer le lien' + (urls.length > 1 ? ' ' + (i + 1) + '/' + urls.length : ''), onclick: () => send(i, b) }); return b; }));
   });
 }
-// Liste d'un ami : sans les codes transpondeurs (le robot les retrouve), compressée pour tenir dans un message.
+// Liste d'un ami, compressée pour tenir dans des messages courts. Les codes transpondeurs restent : sans eux,
+// des immats militaires comme « 605 » ou « 330003 » ne désignent aucun avion précis.
 async function packList(text) {
-  const plain = text.split('\n').map(l => l.replace(/ [0-9A-F]{6}(?= |$)/, '')).join('\n');
-  const z = new Uint8Array(await new Response(new Blob([plain]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+  const z = new Uint8Array(await new Response(new Blob([text]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
   let s = ''; for (const c of z) s += String.fromCharCode(c);
   return 'Z1:' + btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
