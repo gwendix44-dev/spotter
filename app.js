@@ -598,7 +598,7 @@ async function checkFlying() {
 const pushOK = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window && !demo;
 const key64 = s => Uint8Array.from(atob((s + '==='.slice((s.length + 3) % 4)).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 async function enablePush() {
-  if (!pushOK()) { toast('Ce navigateur ne gère pas les notifications. Utilise Chrome.'); return; }
+  if (!pushOK()) { toast('Notifications indisponibles ici. Android : utilise Chrome. iPhone : ouvre Spotter depuis l’icône de l’écran d’accueil (iOS 16.4 ou plus).'); return; }
   const vapid = await getJSON('data/vapid.json').catch(() => null);
   if (!vapid?.public) { toast('Le robot prépare encore les notifications : réessaie dans 10 minutes.'); return; }
   if (await Notification.requestPermission() !== 'granted') {
@@ -617,10 +617,43 @@ async function enablePush() {
   store.set('spotter.push', sub.endpoint);
   store.set('spotter.pushsent', Date.now());
   const name = 'abonnements/' + new Date().toISOString().replace(/[-:]/g, '').slice(0, 13) + '-' + Math.random().toString(36).slice(2, 6) + '.json';
-  const url = 'https://github.com/' + REPO + '/new/main?filename=' + encodeURIComponent(name) + '&value=' + encodeURIComponent(JSON.stringify(sub.toJSON(), null, 2));
-  open('Dernière étape',
-    el('p', { className: 'prose', textContent: 'Notifications autorisées sur cet appareil. GitHub va s’ouvrir avec ton abonnement déjà rempli : appuie deux fois sur « Commit changes ». Le robot t’enverra ensuite une notification à chaque décollage d’un de tes avions et dès qu’il entre au-dessus de la France.' }),
-    el('a', { className: 'primary wide', href: url, target: '_blank', rel: 'noopener', textContent: 'Ouvrir GitHub', onclick: () => { close(); renderPlanes(); } }));
+  toRobot('Dernière étape', name, JSON.stringify(sub.toJSON(), null, 2),
+    'Notifications autorisées sur cet appareil. GitHub va s’ouvrir avec ton abonnement déjà rempli : appuie deux fois sur « Commit changes ». Le robot t’enverra ensuite une notification à chaque décollage d’un de tes avions et dès qu’il entre au-dessus de la France.',
+    'Notifications autorisées sur cet appareil. Envoie le lien à la personne qui t’a partagé Spotter : dès qu’elle l’aura validé, tu recevras une notification à chaque décollage d’un de tes avions et dès qu’il entre au-dessus de la France.',
+    renderPlanes);
+}
+
+// Qui valide les fichiers du robot : le propriétaire du dépôt « alertes » (GitHub s'ouvre), ou un ami
+// à qui Spotter a été partagé (il envoie au propriétaire un lien GitHub déjà rempli, dans son dossier amis/<id>/).
+// Un appareil déjà abonné chez le propriétaire est reconnu sans question.
+const OWNER = !!store.get('spotter.push', '');   // relevé au lancement, avant tout nouvel abonnement
+function toRobot(title, name, value, ownerText, friendText, done) {
+  const who = store.get('spotter.role', '') || (OWNER ? 'moi' : '');
+  if (!who) {
+    const pick = r => { store.set('spotter.role', r); close(); toRobot(title, name, value, ownerText, friendText, done); };
+    open('Qui gère le robot ?',
+      el('p', { className: 'prose', textContent: 'Les alertes passent par un robot sur GitHub. Il est à toi, ou quelqu’un t’a partagé Spotter ?' }),
+      el('button', { className: 'primary wide', textContent: 'Quelqu’un me l’a partagé', onclick: () => pick('ami-' + Math.random().toString(36).slice(2, 8)) }),
+      el('button', { className: 'secondary wide', textContent: 'C’est moi (dépôt GitHub)', onclick: () => pick('moi') }));
+    return;
+  }
+  const friend = who !== 'moi';
+  const url = 'https://github.com/' + REPO + '/new/main?filename=' + encodeURIComponent((friend ? 'amis/' + who + '/' : '') + name) + '&value=' + encodeURIComponent(value);
+  if (!friend) {
+    open(title, el('p', { className: 'prose', textContent: ownerText }),
+      el('a', { className: 'primary wide', href: url, target: '_blank', rel: 'noopener', textContent: 'Ouvrir GitHub', onclick: () => { close(); done?.(); } }));
+    return;
+  }
+  const send = async () => {
+    try { await navigator.share({ title: 'Spotter : ' + title, text: 'À valider sur GitHub (« Commit changes ») :', url }); }
+    catch (e) {
+      if (e.name === 'AbortError') return;
+      try { await navigator.clipboard.writeText(url); toast('Lien copié : colle-le dans ton message'); } catch (e2) { toast('Partage impossible sur ce navigateur'); return; }
+    }
+    close(); done?.();
+  };
+  open(title, el('p', { className: 'prose', textContent: friendText }),
+    el('button', { className: 'primary wide', textContent: 'Envoyer le lien', onclick: send }));
 }
 // État réel des notifications : le robot publie les empreintes des appareils abonnés ; si celui-ci n'y
 // figure plus (abonnement coupé par Chrome), l'appli le signale au lieu d'afficher « activées ».
@@ -634,10 +667,10 @@ async function pushCheck() {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sub.endpoint));
   const tag = [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
   if (vapid.abonnes.includes(tag)) return 'on';
-  return Date.now() - store.get('spotter.pushsent', 0) < 40 * 60 * 1000 ? 'pending' : 'lost';
+  return Date.now() - store.get('spotter.pushsent', 0) < (store.get('spotter.role', 'moi') === 'moi' ? 40 * 60 * 1000 : 2 * 86400000) ? 'pending' : 'lost';
 }
 const PUSH_TEXT = { on: 'Notifications activées sur cet appareil', off: 'Activer les notifications',
-  pending: 'Notifications en attente (valide le fichier sur GitHub)', lost: 'Notifications coupées : appuie pour les réactiver' };
+  pending: 'Notifications en attente de validation sur GitHub', lost: 'Notifications coupées : appuie pour les réactiver' };
 function pushState() {
   if (!pushOK()) return null;
   const known = store.get('spotter.pushstate', Notification.permission === 'granted' && store.get('spotter.push', '') ? 'on' : 'off');
@@ -662,10 +695,9 @@ async function copyList() {
   store.set(KEY, planes);
   const text = (myAirports.length ? 'AEROPORTS ' + myAirports.join(',') + '\n' : '') + planes.map(p => [p.reg, p.hex ? p.hex.toUpperCase() : '', isCiv(p) ? 'CIVIL' : '', isCiv(p) ? (p.airports || []).join(',') : ''].filter(Boolean).join(' ')).join('\n') + '\n';
   const name = 'listes/' + new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + '.txt';
-  const url = 'https://github.com/' + REPO + '/new/main?filename=' + encodeURIComponent(name) + '&value=' + encodeURIComponent(text);
-  open('Envoyer ma liste au robot',
-    el('p', { className: 'prose', textContent: 'GitHub va s’ouvrir avec ta liste déjà remplie (' + planes.length + ' avions). Appuie sur « Commit changes » deux fois, et c’est tout : le robot l’utilise au relevé suivant pour le statut « En vol » partout dans le monde et pour les alertes.' }),
-    el('a', { className: 'primary wide', href: url, target: '_blank', rel: 'noopener', textContent: 'Ouvrir GitHub', onclick: () => close() }));
+  toRobot('Envoyer ma liste au robot', name, text,
+    'GitHub va s’ouvrir avec ta liste déjà remplie (' + planes.length + ' avions). Appuie sur « Commit changes » deux fois, et c’est tout : le robot l’utilise au relevé suivant pour le statut « En vol » partout dans le monde et pour les alertes.',
+    'Ta liste est prête (' + planes.length + ' avions). Envoie le lien à la personne qui t’a partagé Spotter : dès qu’elle l’aura validé, le robot suivra tes avions (statut « En vol » partout dans le monde et alertes). À refaire après chaque changement de ta liste.');
 }
 
 /* ---------- Radar ---------- */

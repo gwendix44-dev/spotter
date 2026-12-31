@@ -42,26 +42,30 @@ def tag(endpoint):
 def publish(k, subs):
     """data/vapid.json : clé publique et empreintes des appareils abonnés."""
     if os.path.isdir(collect.OUT):
-        with open(os.path.join(collect.OUT, "vapid.json"), "w") as f:
-            json.dump({"public": k["public"], "abonnes": [tag(s["endpoint"]) for _, _, s in subs]}, f)
+        path = os.path.join(collect.OUT, "vapid.json")
+        try: old = json.load(open(path)).get("abonnes", []) if os.path.exists(path) else []
+        except ValueError: old = []
+        # Chaque profil (toi, puis tes amis) ajoute ses appareils à ceux déjà publiés pendant ce relevé.
+        with open(path, "w") as f:
+            json.dump({"public": k["public"], "abonnes": sorted(set(old) | {tag(s["endpoint"]) for _, _, s in subs})}, f)
 
 
-def subscriptions(gh, read):
-    """Abonnements des appareils : [(chemin, sha, abonnement)]."""
+def subscriptions(gh, read, prefix=""):
+    """Abonnements des appareils d'un profil (prefix "" ou "amis/<id>/") : [(chemin, sha, abonnement)]."""
     import urllib.error
     try:
-        files = [f for f in gh("GET", "/contents/abonnements") if f["name"].endswith(".json")]
+        files = [f for f in gh("GET", "/contents/" + prefix + "abonnements") if f["name"].endswith(".json")]
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return []
         raise
     out = []
     for f in files:
-        text, sha = read("abonnements/" + f["name"])
+        text, sha = read(prefix + "abonnements/" + f["name"])
         try:
             sub = json.loads(text)
             if sub.get("endpoint") and sub.get("keys", {}).get("p256dh"):
-                out.append(("abonnements/" + f["name"], sha, sub))
+                out.append((prefix + "abonnements/" + f["name"], sha, sub))
         except ValueError:
             print("abonnement illisible :", f["name"], file=sys.stderr)
     return out

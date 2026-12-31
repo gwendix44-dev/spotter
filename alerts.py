@@ -86,16 +86,26 @@ def read(name):
         raise
     return base64.b64decode(f["content"]).decode("utf-8-sig"), f["sha"]
 
+PREFIX = ""   # profil traité : "" pour le propriétaire du dépôt, "amis/<id>/" pour un ami (même robot, fichiers à part)
+
+def profiles():
+    """Le propriétaire, puis chaque ami ayant un dossier amis/<id>/ (liste et abonnements envoyés par son appli)."""
+    try:
+        return [""] + sorted("amis/" + f["name"] + "/" for f in gh("GET", "/contents/amis") if f["type"] == "dir")
+    except urllib.error.HTTPError as e:
+        if e.code != 404: raise
+        return [""]
+
 def latest_list():
     """La liste la plus récente : dernier fichier du dossier listes/ (envoyé depuis l'appli), sinon liste.txt."""
     try:
-        files = sorted(f["name"] for f in gh("GET", "/contents/listes") if f["name"].endswith(".txt"))
+        files = sorted(f["name"] for f in gh("GET", "/contents/" + PREFIX + "listes") if f["name"].endswith(".txt"))
         if files:
-            return read("listes/" + files[-1])[0]
+            return read(PREFIX + "listes/" + files[-1])[0]
     except urllib.error.HTTPError as e:
         if e.code != 404:
             raise
-    return read("liste.txt")[0]
+    return read(PREFIX + "liste.txt")[0]
 
 CIVIL = {}   # avions civils décorés (onglet « Civils ») -> codes IATA des aéroports choisis pour cet avion
 AIRPORTS = set()   # liste commune (ligne « AEROPORTS NTE CDG ») : vaut pour tous les avions
@@ -365,6 +375,16 @@ def load_seen():
     except Exception:
         return {}
 
+def merge_packs(folder, packs):
+    """Écrit les paquets publiés en gardant ce qu'un autre profil y a déjà mis pendant ce relevé."""
+    for prefix, data in packs.items():
+        path = os.path.join(collect.OUT, folder, prefix + ".json")
+        try: old = json.load(open(path))
+        except Exception: old = {}
+        old.update(data)
+        with open(path, "w") as f:
+            json.dump(old, f, ensure_ascii=False, separators=(",", ":"))
+
 def main():
     if not os.environ.get("ALERT_TOKEN"):
         print("Alertes non configurées."); return
@@ -373,17 +393,27 @@ def main():
     except Exception as e:
         vapid = None
         print("notifications indisponibles :", type(e).__name__, file=sys.stderr)
-    subs = None
     if os.environ.get("ALERT_TEST") == "true":
         gh("POST", "/issues", {"title": "✈️ Test Spotter : les alertes fonctionnent", "body": "Ceci est un essai."})
         n = push.send(gh, push.subscriptions(gh, read), vapid, "✈️ Test Spotter", "Les notifications fonctionnent.", "") if vapid else 0
         print("Alerte d'essai créée,", n, "notification(s)."); return
+    global PREFIX
+    for PREFIX in profiles():
+        try:
+            run(vapid)
+        except Exception as e:
+            if not PREFIX: raise
+            print("profil ami en échec :", type(e).__name__, file=sys.stderr)  # n'empêche pas les autres profils
+
+def run(vapid):
+    subs = None
+    who = "ami : " if PREFIX else ""
     now = int(time.time())
     text = latest_list()
     planes = parse(text)
     if not planes:
-        print("Liste vide."); return
-    raw, sha = read("etat.json")
+        print(who + "liste vide."); return
+    raw, sha = read(PREFIX + "etat.json")
     state = json.loads(raw) if raw else {}
     cache, memory = state.setdefault("codes", {}), state.setdefault("planes", {})
     resolve(planes, cache)
@@ -415,7 +445,7 @@ def main():
     before = json.dumps(state, sort_keys=True)
     # Historique (30 jours) : alertes avec le résultat de l'envoi, atterrissages, signaux perdus et retrouvés.
     try:
-        raw_h, sha_h = read("historique.json")
+        raw_h, sha_h = read(PREFIX + "historique.json")
         hist = json.loads(raw_h) if raw_h else []
     except Exception as e:
         hist, sha_h = None, None
@@ -464,7 +494,8 @@ def main():
                        "sans notification (avion civil)" if kind == "vol" else "sans notification (aéroports choisis)")
                 continue
             try:
-                gh("POST", "/issues", {"title": title, "body": body}); sent += 1
+                if not PREFIX: gh("POST", "/issues", {"title": title, "body": body})  # ami : pas d'issue chez toi
+                sent += 1
             except Exception as e:
                 memory[reg] = old  # on retentera au prochain passage
                 print("alerte non envoyée :", type(e).__name__, file=sys.stderr)
@@ -473,7 +504,7 @@ def main():
             if vapid:
                 try:
                     if subs is None:
-                        subs = push.subscriptions(gh, read)
+                        subs = push.subscriptions(gh, read, PREFIX)
                     count = len(subs)
                     ok = push.send(gh, subs, vapid, title, body.replace("\n", " · ").replace(f"Immat : {reg} · ", ""), reg)
                     pushed += ok
@@ -529,9 +560,7 @@ def main():
         for code, v in last.items():
             packs.setdefault(code[:2], {})[code] = v
         os.makedirs(os.path.join(collect.OUT, "last"), exist_ok=True)
-        for prefix, data in packs.items():
-            with open(os.path.join(collect.OUT, "last", prefix + ".json"), "w") as f:
-                json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+        merge_packs("last", packs)
     if hist is not None:
         limit = now - HISTORY_DAYS * 86400
         kept = [e for e in hist if e["t"] >= limit]
@@ -540,7 +569,7 @@ def main():
             try:
                 body = {"message": "historique", "content": base64.b64encode(json.dumps(hist, ensure_ascii=False).encode()).decode()}
                 if sha_h: body["sha"] = sha_h
-                gh("PUT", "/contents/historique.json", body)
+                gh("PUT", "/contents/" + PREFIX + "historique.json", body)
             except Exception as e:
                 print("historique non enregistré :", type(e).__name__, file=sys.stderr)
         # Publié par paquets de codes (comme le reste), pour que la liste suivie ne soit pas lisible d'un bloc.
@@ -550,13 +579,11 @@ def main():
                 if e.get("h"):
                     packs.setdefault(e["h"][:2], {}).setdefault(e["h"], []).append([e["t"], e["k"], e["d"], e.get("n", "")])
             os.makedirs(os.path.join(collect.OUT, "hist"), exist_ok=True)
-            for prefix, data in packs.items():
-                with open(os.path.join(collect.OUT, "hist", prefix + ".json"), "w") as f:
-                    json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+            merge_packs("hist", packs)
     if vapid:
         try:
             if subs is None:
-                subs = push.subscriptions(gh, read)
+                subs = push.subscriptions(gh, read, PREFIX)
             push.publish(vapid, subs)
         except Exception as e:
             print("abonnés non publiés :", type(e).__name__, file=sys.stderr)
@@ -568,8 +595,8 @@ def main():
     if json.dumps(state, sort_keys=True) != before or not sha:
         body = {"message": "état", "content": base64.b64encode(json.dumps(state).encode()).decode()}
         if sha: body["sha"] = sha
-        gh("PUT", "/contents/etat.json", body)
-    print(len(planes), "avions suivis,", len(planes) - len(wanted), "sans code,", sent, "alertes,", pushed, "notifications")
+        gh("PUT", "/contents/" + PREFIX + "etat.json", body)
+    print(who + str(len(planes)), "avions suivis,", len(planes) - len(wanted), "sans code,", sent, "alertes,", pushed, "notifications")
 
 if __name__ == "__main__":
     main()
