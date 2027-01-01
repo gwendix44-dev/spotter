@@ -403,6 +403,64 @@ def merge_packs(folder, packs):
         with open(path, "w") as f:
             json.dump(old, f, ensure_ascii=False, separators=(",", ":"))
 
+BOITE = "spotter-boite-a4571f5954a35875"   # boîte ntfy.sh (sans compte) où les applis des amis déposent liste et abonnement
+MAX_AMIS = 20
+
+def inbox():
+    """Range dans amis/<id>/ ce que les applis des amis ont déposé dans la boîte ntfy (messages gardés 12 h).
+    Chaque dépôt est vérifié : identifiant, nom de fichier, abonnement valide, liste lisible et de taille raisonnable."""
+    try:
+        with urllib.request.urlopen(urllib.request.Request("https://ntfy.sh/" + BOITE + "/json?poll=1&since=12h",
+                headers={"User-Agent": "spotter-perso"}), timeout=20) as r:
+            msgs = [json.loads(l) for l in r.read().decode().splitlines() if l.strip()]
+    except Exception as e:
+        print("boîte des amis illisible :", type(e).__name__, file=sys.stderr); return
+    raw, sha = read("boite.json")
+    done = json.loads(raw) if raw else []
+    groups = {}
+    for m in msgs:
+        try:
+            d = json.loads(m.get("message", ""))
+            key = d["id"] + "/" + d["name"]
+            groups.setdefault(key, {"d": d, "parts": {}})["parts"][int(d.get("part", 1))] = str(d["value"])
+        except Exception:
+            continue
+    try:
+        known = {f["name"] for f in gh("GET", "/contents/amis") if f["type"] == "dir"}
+    except urllib.error.HTTPError as e:
+        if e.code != 404: raise
+        known = set()
+    added = []
+    for key, g in groups.items():
+        d, parts = g["d"], g["parts"]
+        n = int(d.get("n", 1))
+        if key in done or len(parts) != n or not 1 <= n <= 10: continue
+        value = "".join(parts[i] for i in range(1, n + 1))
+        who, name = d["id"], d["name"]
+        ok = re.fullmatch(r"ami-[a-z0-9]{4,12}", who or "") and len(value) < 30000 and (
+            re.fullmatch(r"listes/\d{8}T\d{4,6}\.txt", name) or re.fullmatch(r"abonnements/\d{8}T\d{4}-[a-z0-9]{4}\.json", name))
+        if ok and who not in known and len(known) >= MAX_AMIS: ok = False
+        if ok and name.startswith("abonnements/"):
+            try:
+                s = json.loads(value); ok = s["endpoint"].startswith("https://") and bool(s["keys"]["p256dh"]) and bool(s["keys"]["auth"])
+            except Exception: ok = False
+        if ok and name.startswith("listes/"):
+            try:
+                keep = (dict(CIVIL), set(AIRPORTS))
+                ok = 0 < len(parse(unpack(value))) <= 400
+                CIVIL.clear(); CIVIL.update(keep[0]); AIRPORTS.clear(); AIRPORTS.update(keep[1])
+            except Exception: ok = False
+        done.append(key)
+        if not ok:
+            print("dépôt refusé :", key[:60], file=sys.stderr); continue
+        gh("PUT", "/contents/amis/" + who + "/" + name, {"message": "dépôt ami", "content": base64.b64encode(value.encode()).decode()})
+        known.add(who); added.append(key)
+    if added or len(done) != (len(json.loads(raw)) if raw else 0):
+        body = {"message": "boîte des amis", "content": base64.b64encode(json.dumps(done[-500:]).encode()).decode()}
+        if sha: body["sha"] = sha
+        gh("PUT", "/contents/boite.json", body)
+    if added: print("dépôts d'amis rangés :", len(added))
+
 def main():
     if not os.environ.get("ALERT_TOKEN"):
         print("Alertes non configurées."); return
@@ -415,6 +473,10 @@ def main():
         gh("POST", "/issues", {"title": "✈️ Test Spotter : les alertes fonctionnent", "body": "Ceci est un essai."})
         n = push.send(gh, push.subscriptions(gh, read), vapid, "✈️ Test Spotter", "Les notifications fonctionnent.", "") if vapid else 0
         print("Alerte d'essai créée,", n, "notification(s)."); return
+    try:
+        inbox()
+    except Exception as e:
+        print("boîte des amis en échec :", type(e).__name__, file=sys.stderr)
     global PREFIX
     for PREFIX in profiles():
         try:

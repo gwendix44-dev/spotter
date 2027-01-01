@@ -619,7 +619,7 @@ async function enablePush() {
   const name = 'abonnements/' + new Date().toISOString().replace(/[-:]/g, '').slice(0, 13) + '-' + Math.random().toString(36).slice(2, 6) + '.json';
   toRobot('Dernière étape', name, JSON.stringify(sub.toJSON(), null, 2),
     'Notifications autorisées sur cet appareil. GitHub va s’ouvrir avec ton abonnement déjà rempli : appuie deux fois sur « Commit changes ». Le robot t’enverra ensuite une notification à chaque décollage d’un de tes avions et dès qu’il entre au-dessus de la France.',
-    'Notifications autorisées sur cet appareil. Envoie le lien à la personne qui t’a partagé Spotter : dès qu’elle l’aura validé, tu recevras une notification à chaque décollage d’un de tes avions et dès qu’il entre au-dessus de la France.',
+    'Notifications autorisées sur cet appareil. Touche « Envoyer » : d’ici 10 minutes, tu recevras une notification à chaque décollage d’un de tes avions et dès qu’il entre au-dessus de la France.',
     renderPlanes);
 }
 
@@ -645,25 +645,24 @@ function toRobot(title, name, value, ownerText, friendText, done, pack) {
       el('a', { className: 'primary wide', href: link(name, value), target: '_blank', rel: 'noopener', textContent: 'Ouvrir GitHub', onclick: () => { close(); done?.(); } }));
     return;
   }
-  // Instagram coupe les messages longs (1000 caractères) : liste compactée, et coupée en plusieurs liens s'il le faut.
-  (pack ? pack(value) : Promise.resolve(value)).then(v => {
-    const max = 600, n = Math.ceil(v.length / max);
-    const urls = n < 2 || !pack ? [link(name, v)]
-      : Array.from({ length: n }, (_, i) => link(name.replace(/\.txt$/, '-' + (i + 1) + '-' + n + '.txt'), v.slice(i * max, (i + 1) * max)));
-    const left = new Set(urls.keys());
-    const send = async (i, b) => {
-      try { await navigator.share({ text: 'Spotter, à valider sur GitHub (« Commit changes ») : ' + urls[i] }); }
-      catch (e) {
-        if (e.name === 'AbortError') return;
-        try { await navigator.clipboard.writeText(urls[i]); toast('Lien copié : colle-le dans ton message'); } catch (e2) { toast('Partage impossible sur ce navigateur'); return; }
+  // Un ami dépose le fichier dans la boîte ntfy.sh (gratuite, sans compte) ; le robot du propriétaire la relève
+  // à chaque passage et range le fichier dans amis/<id>/ : actif en 5 à 10 minutes, personne n'a rien à valider.
+  const go = async b => {
+    b.disabled = true; b.textContent = 'Envoi…';
+    try {
+      const v = pack ? await pack(value) : value, max = 3500, n = Math.max(1, Math.ceil(v.length / max));
+      for (let i = 0; i < n; i++) {
+        const r = await fetch('https://ntfy.sh/' + BOITE, { method: 'POST',
+          body: JSON.stringify({ id: who, name, part: i + 1, n, value: v.slice(i * max, (i + 1) * max) }) });
+        if (!r.ok) throw new Error(r.status);
       }
-      left.delete(i); b.textContent = '✓ Lien ' + (urls.length > 1 ? (i + 1) + '/' + urls.length + ' ' : '') + 'envoyé';
-      if (!left.size) { close(); done?.(); }
-    };
-    open(title, el('p', { className: 'prose', textContent: friendText + (urls.length > 1 ? ' Envoie les ' + urls.length + ' liens, un par message.' : '') }),
-      ...urls.map((u, i) => { const b = el('button', { className: 'primary wide', textContent: 'Envoyer le lien' + (urls.length > 1 ? ' ' + (i + 1) + '/' + urls.length : ''), onclick: () => send(i, b) }); return b; }));
-  });
+      close(); toast('Envoyé : ce sera actif d’ici 10 minutes'); done?.();
+    } catch (err) { b.disabled = false; b.textContent = 'Réessayer'; toast('Envoi impossible : vérifie ta connexion et réessaie'); }
+  };
+  open(title, el('p', { className: 'prose', textContent: friendText }),
+    el('button', { className: 'primary wide', textContent: 'Envoyer', onclick: ev => go(ev.currentTarget) }));
 }
+const BOITE = 'spotter-boite-a4571f5954a35875';
 // Liste d'un ami, compressée pour tenir dans des messages courts. Les codes transpondeurs restent : sans eux,
 // des immats militaires comme « 605 » ou « 330003 » ne désignent aucun avion précis.
 async function packList(text) {
@@ -683,7 +682,7 @@ async function pushCheck() {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(sub.endpoint));
   const tag = [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
   if (vapid.abonnes.includes(tag)) return 'on';
-  return Date.now() - store.get('spotter.pushsent', 0) < (store.get('spotter.role', 'moi') === 'moi' ? 40 * 60 * 1000 : 2 * 86400000) ? 'pending' : 'lost';
+  return Date.now() - store.get('spotter.pushsent', 0) < 40 * 60 * 1000 ? 'pending' : 'lost';
 }
 const PUSH_TEXT = { on: 'Notifications activées sur cet appareil', off: 'Activer les notifications',
   pending: 'Notifications en attente de validation sur GitHub', lost: 'Notifications coupées : appuie pour les réactiver' };
@@ -694,7 +693,7 @@ function pushState() {
   let state = known;
   const b = el('button', { className: known === 'lost' ? 'alarm' : 'secondary', textContent: PUSH_TEXT[known],
     onclick: () => state !== 'on' ? enablePush() : open('Notifications activées',
-      el('p', { className: 'prose', textContent: 'Le robot connaît cet appareil : rien à faire. Si tu ne reçois pourtant rien, refais l’abonnement et renvoie-le au robot (l’ancien cessera de marcher).' }),
+      el('p', { className: 'prose', textContent: 'Le robot connaît cet appareil : rien à faire. Si tu ne reçois pourtant rien, refais l’abonnement (l’ancien cessera de marcher).' }),
       el('button', { className: 'secondary wide', textContent: 'Refaire l’abonnement', onclick: () => { close(); enablePush(); } })) });
   pushCheck().then(st => {
     state = st;
@@ -715,7 +714,7 @@ async function copyList() {
   const name = 'listes/' + new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + '.txt';
   toRobot('Envoyer ma liste au robot', name, text,
     'GitHub va s’ouvrir avec ta liste déjà remplie (' + planes.length + ' avions). Appuie sur « Commit changes » deux fois, et c’est tout : le robot l’utilise au relevé suivant pour le statut « En vol » partout dans le monde et pour les alertes.',
-    'Ta liste est prête (' + planes.length + ' avions). Envoie le lien à la personne qui t’a partagé Spotter : dès qu’elle l’aura validé, le robot suivra tes avions (statut « En vol » partout dans le monde et alertes). À refaire après chaque changement de ta liste.', null, packList);
+    'Ta liste est prête (' + planes.length + ' avions). Touche « Envoyer » : d’ici 10 minutes, le robot suivra tes avions (statut « En vol » partout dans le monde et alertes). À refaire après chaque changement de ta liste.', null, packList);
 }
 
 /* ---------- Radar ---------- */
