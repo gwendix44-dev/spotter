@@ -112,9 +112,14 @@ def latest_list():
             m = re.match(r"(.+)-(\d+)-(\d+)\.txt$", name)
             if not m:
                 return unpack(read(PREFIX + "listes/" + name)[0])
-            parts = [f"{m[1]}-{i}-{m[3]}.txt" for i in range(1, int(m[3]) + 1)]
-            if all(p in files for p in parts):
-                return unpack("".join(read(PREFIX + "listes/" + p)[0].strip() for p in parts))
+            # Chaque partie la plus récente de même total : l'iPhone peut recharger l'appli entre deux envois,
+            # d'où des heures différentes dans les noms. Si les parties ne vont pas ensemble, liste précédente.
+            parts = [max((f for f in files if f.endswith(f"-{i}-{m[3]}.txt")), default=None) for i in range(1, int(m[3]) + 1)]
+            if all(parts):
+                try:
+                    return unpack("".join(read(PREFIX + "listes/" + p)[0].strip() for p in parts))
+                except Exception:
+                    pass
     except urllib.error.HTTPError as e:
         if e.code != 404:
             raise
