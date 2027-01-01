@@ -653,14 +653,14 @@ function toRobot(title, name, value, ownerText, friendText, done, pack) {
   open(title, el('p', { className: 'prose', textContent: friendText }),
     el('button', { className: 'primary wide', textContent: 'Envoyer', onclick: ev => go(ev.currentTarget) }));
 }
-// Un ami dépose un fichier dans la boîte ntfy.sh (gratuite, sans compte) ; le robot du propriétaire la relève
+// Un ami dépose un fichier dans la boîte (un Google Forms, sans compte pour lui) ; le robot du propriétaire la relève
 // à chaque passage et le range dans amis/<id>/ : actif en 5 à 10 minutes, personne n'a rien à valider.
 async function drop(name, v) {
   const who = store.get('spotter.role', ''), max = 3500, n = Math.max(1, Math.ceil(v.length / max));
   for (let i = 0; i < n; i++) {
-    const r = await fetch('https://ntfy.sh/' + BOITE, { method: 'POST',
-      body: JSON.stringify({ id: who, name, part: i + 1, n, value: v.slice(i * max, (i + 1) * max) }) });
-    if (!r.ok) throw new Error(r.status);
+    // Envoi « no-cors » : réponse illisible mais dépôt garanti ; une vraie coupure réseau lève une erreur.
+    await fetch(BOITE, { method: 'POST', mode: 'no-cors', body: new URLSearchParams({ 'entry.1806839756':
+      JSON.stringify({ id: who, name, part: i + 1, n, value: v.slice(i * max, (i + 1) * max) }) }) });
   }
 }
 const sha16 = async t => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
@@ -703,7 +703,7 @@ function fillSync(p) {
   p.textContent = robotSeen ? '✓ Le robot a ta liste (' + robotSeen.n + ' avions)' + (robotSeen.n !== planes.length ? ' : ta dernière version arrive d’ici 10 minutes' : '')
     : h.listT ? 'Liste envoyée au robot : active d’ici 10 minutes' : 'Ta liste n’est pas encore chez le robot';
 }
-const BOITE = 'spotter-boite-a4571f5954a35875';
+const BOITE = 'https://docs.google.com/forms/d/e/1FAIpQLScopdjAVcKstivw4I2UGKB5FSI2pb3-lpLwFq1qRRulAKFoLw/formResponse';   // Google Forms du propriétaire
 // Liste d'un ami, compressée pour tenir dans des messages courts. Les codes transpondeurs restent : sans eux,
 // des immats militaires comme « 605 » ou « 330003 » ne désignent aucun avion précis.
 async function packList(text) {

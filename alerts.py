@@ -403,20 +403,29 @@ def merge_packs(folder, packs):
         with open(path, "w") as f:
             json.dump(old, f, ensure_ascii=False, separators=(",", ":"))
 
-BOITE = "spotter-boite-a4571f5954a35875"   # boîte ntfy.sh (sans compte) où les applis des amis déposent liste et abonnement
+# Boîte des amis : un Google Forms (compte Google du propriétaire) où leurs applis déposent liste et abonnement ;
+# ses réponses sont publiées en CSV, que le robot relit à chaque passage. L'adresse du CSV reste dans le dépôt
+# privé « alertes » (boite-url.txt) : ce dépôt-ci est public, et le CSV contient les listes des amis.
 MAX_AMIS = 20
 
 AMIS = {}   # état publié pour les applis des amis (data/amis.json) : empreinte de la liste reçue, nombre d'avions
 
 def inbox(vapid=None):
-    """Range dans amis/<id>/ ce que les applis des amis ont déposé dans la boîte ntfy (messages gardés 12 h).
+    """Range dans amis/<id>/ ce que les applis des amis ont déposé dans la boîte (réponses du formulaire, dernières 48 h).
     Chaque dépôt est vérifié : identifiant, nom de fichier, abonnement valide, liste lisible et de taille raisonnable."""
+    import csv, io
+    from datetime import datetime, timezone, timedelta
+    BOITE = os.environ.get("BOITE_CSV") or read("boite-url.txt")[0].strip()
+    if not BOITE: return
     try:
-        with urllib.request.urlopen(urllib.request.Request("https://ntfy.sh/" + BOITE + "/json?poll=1&since=12h",
-                headers={"User-Agent": "spotter-perso"}), timeout=20) as r:
-            msgs = [json.loads(l) for l in r.read().decode().splitlines() if l.strip()]
+        with urllib.request.urlopen(urllib.request.Request(BOITE, headers={"User-Agent": "spotter-perso"}), timeout=30) as r:
+            rows = list(csv.reader(io.StringIO(r.read().decode("utf-8"))))[1:]
     except Exception as e:
         print("boîte des amis illisible :", type(e).__name__, file=sys.stderr); return
+    def when(s):   # horodatage du formulaire, heure de Paris (±1 h sans importance pour la fenêtre de 48 h)
+        try: return datetime.strptime(s, "%d/%m/%Y %H:%M:%S").replace(tzinfo=timezone(timedelta(hours=1))).timestamp()
+        except ValueError: return 0
+    msgs = [{"message": r[1]} for r in rows if len(r) > 1 and time.time() - when(r[0]) < 48 * 3600]
     raw, sha = read("boite.json")
     done = json.loads(raw) if raw else []
     groups = {}
@@ -460,12 +469,16 @@ def inbox(vapid=None):
             if vapid and who in known:
                 push.send(gh, push.subscriptions(gh, read, "amis/" + who + "/"), vapid, "✈️ Test Spotter", "Tes notifications fonctionnent.", "")
             continue
-        gh("PUT", "/contents/amis/" + who + "/" + name, {"message": "dépôt ami", "content": base64.b64encode(value.encode()).decode()})
+        try:
+            gh("PUT", "/contents/amis/" + who + "/" + name, {"message": "dépôt ami", "content": base64.b64encode(value.encode()).decode()})
+        except urllib.error.HTTPError as e:
+            if e.code != 422: raise   # 422 : déjà rangé lors d'un passage précédent
+            continue
         known.add(who); added.append(key)
     if added or len(done) != (len(json.loads(raw)) if raw else 0):
-        body = {"message": "boîte des amis", "content": base64.b64encode(json.dumps(done[-500:]).encode()).decode()}
+        body = {"message": "boîte des amis", "content": base64.b64encode(json.dumps(done[-3000:]).encode()).decode()}
         if sha: body["sha"] = sha
-        gh("PUT", "/contents/boite.json", body)
+        gh("PUT", "/contents/boite.json", body)   # clés des dépôts traités (plus que les 48 h de la fenêtre)
     if added: print("dépôts d'amis rangés :", len(added))
 
 def main():
