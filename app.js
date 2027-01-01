@@ -690,10 +690,12 @@ const PUSH_TEXT = { on: 'Notifications activées sur cet appareil', off: 'Active
 function pushState() {
   if (!pushOK()) return null;
   const known = store.get('spotter.pushstate', Notification.permission === 'granted' && store.get('spotter.push', '') ? 'on' : 'off');
-  // Activées : un appui ne refait pas d'abonnement (cela couperait celui que le robot utilise).
+  // Activées : un appui ne refait pas d'abonnement par erreur (cela couperait celui que le robot utilise) ; il faut le confirmer.
   let state = known;
   const b = el('button', { className: known === 'lost' ? 'alarm' : 'secondary', textContent: PUSH_TEXT[known],
-    onclick: () => state === 'on' ? toast('Les notifications sont actives sur cet appareil : rien à faire') : enablePush() });
+    onclick: () => state !== 'on' ? enablePush() : open('Notifications activées',
+      el('p', { className: 'prose', textContent: 'Le robot connaît cet appareil : rien à faire. Si tu ne reçois pourtant rien, refais l’abonnement et renvoie-le au robot (l’ancien cessera de marcher).' }),
+      el('button', { className: 'secondary wide', textContent: 'Refaire l’abonnement', onclick: () => { close(); enablePush(); } })) });
   pushCheck().then(st => {
     state = st;
     store.set('spotter.pushstate', st);
