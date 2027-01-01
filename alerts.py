@@ -406,7 +406,9 @@ def merge_packs(folder, packs):
 BOITE = "spotter-boite-a4571f5954a35875"   # boîte ntfy.sh (sans compte) où les applis des amis déposent liste et abonnement
 MAX_AMIS = 20
 
-def inbox():
+AMIS = {}   # état publié pour les applis des amis (data/amis.json) : empreinte de la liste reçue, nombre d'avions
+
+def inbox(vapid=None):
     """Range dans amis/<id>/ ce que les applis des amis ont déposé dans la boîte ntfy (messages gardés 12 h).
     Chaque dépôt est vérifié : identifiant, nom de fichier, abonnement valide, liste lisible et de taille raisonnable."""
     try:
@@ -438,7 +440,8 @@ def inbox():
         value = "".join(parts[i] for i in range(1, n + 1))
         who, name = d["id"], d["name"]
         ok = re.fullmatch(r"ami-[a-z0-9]{4,12}", who or "") and len(value) < 30000 and (
-            re.fullmatch(r"listes/\d{8}T\d{4,6}\.txt", name) or re.fullmatch(r"abonnements/\d{8}T\d{4}-[a-z0-9]{4}\.json", name))
+            re.fullmatch(r"listes/\d{8}T\d{4,6}\.txt", name) or re.fullmatch(r"abonnements/\d{8}T\d{4}-[a-z0-9]{4}\.json", name)
+            or re.fullmatch(r"test/\d{13}", name))
         if ok and who not in known and len(known) >= MAX_AMIS: ok = False
         if ok and name.startswith("abonnements/"):
             try:
@@ -453,6 +456,10 @@ def inbox():
         done.append(key)
         if not ok:
             print("dépôt refusé :", key[:60], file=sys.stderr); continue
+        if name.startswith("test/"):   # l'ami demande une notification d'essai depuis son appli
+            if vapid and who in known:
+                push.send(gh, push.subscriptions(gh, read, "amis/" + who + "/"), vapid, "✈️ Test Spotter", "Tes notifications fonctionnent.", "")
+            continue
         gh("PUT", "/contents/amis/" + who + "/" + name, {"message": "dépôt ami", "content": base64.b64encode(value.encode()).decode()})
         known.add(who); added.append(key)
     if added or len(done) != (len(json.loads(raw)) if raw else 0):
@@ -474,7 +481,7 @@ def main():
         n = push.send(gh, push.subscriptions(gh, read), vapid, "✈️ Test Spotter", "Les notifications fonctionnent.", "") if vapid else 0
         print("Alerte d'essai créée,", n, "notification(s)."); return
     try:
-        inbox()
+        inbox(vapid)
     except Exception as e:
         print("boîte des amis en échec :", type(e).__name__, file=sys.stderr)
     global PREFIX
@@ -484,6 +491,11 @@ def main():
         except Exception as e:
             if not PREFIX: raise
             print("profil ami en échec :", type(e).__name__, file=sys.stderr)  # n'empêche pas les autres profils
+    try:
+        with open(os.path.join(collect.OUT, "amis.json"), "w") as f:
+            json.dump(AMIS, f, separators=(",", ":"))
+    except OSError as e:
+        print("amis.json non écrit :", type(e).__name__, file=sys.stderr)
 
 def run(vapid):
     subs = None
@@ -491,6 +503,9 @@ def run(vapid):
     now = int(time.time())
     text = latest_list()
     planes = parse(text)
+    if PREFIX:
+        import hashlib
+        AMIS[PREFIX.split("/")[1]] = {"liste": hashlib.sha256(text.encode("utf-8")).hexdigest()[:16], "n": len(planes), "t": now}
     if not planes:
         print(who + "liste vide."); return
     raw, sha = read(PREFIX + "etat.json")

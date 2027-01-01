@@ -583,7 +583,7 @@ function renderPlanes() {
     ? q ? empty('Aucun avion trouvé', 'Aucune immatriculation de ta liste ne contient « ' + query + ' »' + (cat ? ' avec ce filtre' : '') + '.')
     : empty(cat === 'air' ? 'Aucun avion en vol' : 'Aucun avion dans cette catégorie', cat === 'air' ? 'Aucun de tes avions n’a été vu en vol au dernier relevé.' : 'Change de filtre pour voir les autres.')
     : empty('Aucun avion', 'Ajoute une immatriculation pour suivre ses vols et le voir sur le radar.', el('button', { className: 'primary', textContent: 'Ajouter un avion', onclick: addSheet })));
-  if (planes.length) items.push(el('li', { className: 'export' }, el('button', { className: 'secondary', textContent: 'Envoyer ma liste au robot', onclick: copyList }), pushState()));
+  if (planes.length) items.push(el('li', { className: 'export' }, el('button', { className: 'secondary', textContent: 'Envoyer ma liste au robot', onclick: copyList }), pushState(), syncLine()));
   $('list').replaceChildren(...items);
 }
 // Met à jour qui est en vol, puis redessine seulement si quelque chose a changé.
@@ -645,22 +645,63 @@ function toRobot(title, name, value, ownerText, friendText, done, pack) {
       el('a', { className: 'primary wide', href: link(name, value), target: '_blank', rel: 'noopener', textContent: 'Ouvrir GitHub', onclick: () => { close(); done?.(); } }));
     return;
   }
-  // Un ami dépose le fichier dans la boîte ntfy.sh (gratuite, sans compte) ; le robot du propriétaire la relève
-  // à chaque passage et range le fichier dans amis/<id>/ : actif en 5 à 10 minutes, personne n'a rien à valider.
   const go = async b => {
     b.disabled = true; b.textContent = 'Envoi…';
-    try {
-      const v = pack ? await pack(value) : value, max = 3500, n = Math.max(1, Math.ceil(v.length / max));
-      for (let i = 0; i < n; i++) {
-        const r = await fetch('https://ntfy.sh/' + BOITE, { method: 'POST',
-          body: JSON.stringify({ id: who, name, part: i + 1, n, value: v.slice(i * max, (i + 1) * max) }) });
-        if (!r.ok) throw new Error(r.status);
-      }
-      close(); toast('Envoyé : ce sera actif d’ici 10 minutes'); done?.();
-    } catch (err) { b.disabled = false; b.textContent = 'Réessayer'; toast('Envoi impossible : vérifie ta connexion et réessaie'); }
+    try { await drop(name, pack ? await pack(value) : value); close(); toast('Envoyé : ce sera actif d’ici 10 minutes'); done?.(); }
+    catch (err) { b.disabled = false; b.textContent = 'Réessayer'; toast('Envoi impossible : vérifie ta connexion et réessaie'); }
   };
   open(title, el('p', { className: 'prose', textContent: friendText }),
     el('button', { className: 'primary wide', textContent: 'Envoyer', onclick: ev => go(ev.currentTarget) }));
+}
+// Un ami dépose un fichier dans la boîte ntfy.sh (gratuite, sans compte) ; le robot du propriétaire la relève
+// à chaque passage et le range dans amis/<id>/ : actif en 5 à 10 minutes, personne n'a rien à valider.
+async function drop(name, v) {
+  const who = store.get('spotter.role', ''), max = 3500, n = Math.max(1, Math.ceil(v.length / max));
+  for (let i = 0; i < n; i++) {
+    const r = await fetch('https://ntfy.sh/' + BOITE, { method: 'POST',
+      body: JSON.stringify({ id: who, name, part: i + 1, n, value: v.slice(i * max, (i + 1) * max) }) });
+    if (!r.ok) throw new Error(r.status);
+  }
+}
+const sha16 = async t => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+const isFriend = () => (store.get('spotter.role', '') || 'moi') !== 'moi';
+// Synchro d'un ami : l'appli compare ce que le robot a publié (data/amis.json, data/vapid.json) avec ce
+// qu'elle a, et renvoie d'elle-même la liste ou l'abonnement qui manque (au plus une fois toutes les 20 min).
+let syncing = false, robotSeen = null;
+async function autoSync() {
+  if (!isFriend() || demo || syncing || !navigator.onLine) return;
+  syncing = true;
+  try {
+    const who = store.get('spotter.role', ''), sent = store.get('spotter.sync', {}), now = Date.now(), again = t => !t || now - t > 20 * 60000;
+    const [amis, vapid] = await Promise.all([getJSON('data/amis.json?' + now).catch(() => ({})), getJSON('data/vapid.json?' + now).catch(() => null)]);
+    robotSeen = amis?.[who] || null;   // getJSON rend null si le fichier manque
+    if (planes.length) {
+      const h = await sha16(listText());
+      if (robotSeen?.liste !== h && (sent.list !== h || again(sent.listT))) {
+        await drop('listes/' + new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + '.txt', await packList(listText()));
+        sent.list = h; sent.listT = now;
+      }
+    }
+    if (pushOK() && Notification.permission === 'granted' && vapid?.abonnes) {
+      const sub = await navigator.serviceWorker.ready.then(r => r.pushManager.getSubscription()).catch(() => null);
+      const tag = sub && await sha16(sub.endpoint);
+      if (sub && !vapid.abonnes.includes(tag) && (sent.sub !== tag || again(sent.subT))) {
+        await drop('abonnements/' + new Date().toISOString().replace(/[-:]/g, '').slice(0, 13) + '-' + Math.random().toString(36).slice(2, 6) + '.json', JSON.stringify(sub.toJSON(), null, 2));
+        sent.sub = tag; sent.subT = now; store.set('spotter.pushsent', now);
+      }
+    }
+    store.set('spotter.sync', sent);
+  } catch (e) { /* hors ligne ou boîte indisponible : nouvel essai au prochain retour dans l'appli */ }
+  syncing = false;
+  renderSyncLine();
+}
+function syncLine() { const p = el('p', { className: 'help', id: 'syncline' }); fillSync(p); return p; }
+function renderSyncLine() { const p = $('syncline'); if (p) fillSync(p); }
+function fillSync(p) {
+  if (!isFriend()) { p.hidden = true; return; }
+  const h = store.get('spotter.sync', {});
+  p.textContent = robotSeen ? '✓ Le robot a ta liste (' + robotSeen.n + ' avions)' + (robotSeen.n !== planes.length ? ' : ta dernière version arrive d’ici 10 minutes' : '')
+    : h.listT ? 'Liste envoyée au robot : active d’ici 10 minutes' : 'Ta liste n’est pas encore chez le robot';
 }
 const BOITE = 'spotter-boite-a4571f5954a35875';
 // Liste d'un ami, compressée pour tenir dans des messages courts. Les codes transpondeurs restent : sans eux,
@@ -685,7 +726,7 @@ async function pushCheck() {
   return Date.now() - store.get('spotter.pushsent', 0) < 40 * 60 * 1000 ? 'pending' : 'lost';
 }
 const PUSH_TEXT = { on: 'Notifications activées sur cet appareil', off: 'Activer les notifications',
-  pending: 'Notifications en attente de validation sur GitHub', lost: 'Notifications coupées : appuie pour les réactiver' };
+  pending: 'Notifications en cours d’activation (10 min)', lost: 'Notifications coupées : appuie pour les réactiver' };
 function pushState() {
   if (!pushOK()) return null;
   const known = store.get('spotter.pushstate', Notification.permission === 'granted' && store.get('spotter.push', '') ? 'on' : 'off');
@@ -694,6 +735,7 @@ function pushState() {
   const b = el('button', { className: known === 'lost' ? 'alarm' : 'secondary', textContent: PUSH_TEXT[known],
     onclick: () => state !== 'on' ? enablePush() : open('Notifications activées',
       el('p', { className: 'prose', textContent: 'Le robot connaît cet appareil : rien à faire. Si tu ne reçois pourtant rien, refais l’abonnement (l’ancien cessera de marcher).' }),
+      isFriend() ? el('button', { className: 'primary wide', textContent: 'M’envoyer une notification d’essai', onclick: () => drop('test/' + Date.now(), '1').then(() => { close(); toast('Demandé : elle arrive d’ici 10 minutes'); }, () => toast('Envoi impossible : vérifie ta connexion')) }) : '',
       el('button', { className: 'secondary wide', textContent: 'Refaire l’abonnement', onclick: () => { close(); enablePush(); } })) });
   pushCheck().then(st => {
     state = st;
@@ -707,10 +749,13 @@ function pushState() {
 // Envoie la liste au robot : ouvre GitHub sur un nouveau fichier déjà rempli dans le dépôt privé « alertes » ;
 // il ne reste qu'à valider (« Commit changes »). Le robot lit toujours le fichier le plus récent.
 const REPO = 'gwendix44-dev/alertes';
+function listText() {
+  return (myAirports.length ? 'AEROPORTS ' + myAirports.join(',') + '\n' : '') + planes.map(p => [p.reg, p.hex ? p.hex.toUpperCase() : '', isCiv(p) ? 'CIVIL' : '', isCiv(p) ? (p.airports || []).join(',') : ''].filter(Boolean).join(' ')).join('\n') + '\n';
+}
 async function copyList() {
   await Promise.all(planes.map(hexOf));
   store.set(KEY, planes);
-  const text = (myAirports.length ? 'AEROPORTS ' + myAirports.join(',') + '\n' : '') + planes.map(p => [p.reg, p.hex ? p.hex.toUpperCase() : '', isCiv(p) ? 'CIVIL' : '', isCiv(p) ? (p.airports || []).join(',') : ''].filter(Boolean).join(' ')).join('\n') + '\n';
+  const text = listText();
   const name = 'listes/' + new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + '.txt';
   toRobot('Envoyer ma liste au robot', name, text,
     'GitHub va s’ouvrir avec ta liste déjà remplie (' + planes.length + ' avions). Appuie sur « Commit changes » deux fois, et c’est tout : le robot l’utilise au relevé suivant pour le statut « En vol » partout dans le monde et pour les alertes.',
@@ -990,6 +1035,14 @@ checkFlying();
   if (p) { history.replaceState(null, '', location.pathname); planeSheet(p); }
 }
 setInterval(() => { if (!document.hidden) checkFlying(); }, 60000);
+setInterval(() => { if (!document.hidden) autoSync(); }, 2 * 60000);   // une liste modifiée part d'elle-même
 setInterval(() => { if (!document.hidden && !$('planes').hidden && !sorting) { shardCache.clear(); renderPlanes(); } }, 10 * 60000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checkFlying(); });
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); return; }
+  // Revenu après 15 min : rechargement, pour toujours avoir la dernière version (un iPhone garde l'appli en mémoire).
+  if (hiddenAt && Date.now() - hiddenAt > 15 * 60000 && !document.querySelector('dialog[open]')) { location.reload(); return; }
+  checkFlying(); autoSync();
+});
+autoSync();
 if ('serviceWorker' in navigator && !demo) navigator.serviceWorker.register('sw.js').catch(() => {});
